@@ -1,0 +1,258 @@
+= Semalume Authoring Specification 5: Porting Rouge Styles to Semalume Themes
+:doctype: standard
+:docnumber: SAS 5
+:edition: 1
+:revdate: 2026-12-16
+:copyright-year: 2026
+:language: en
+:status: draft
+
+== Purpose
+
+This specification defines how to port every style distributed with the pinned
+Rouge reference release into Semalume themes. “Style” here means both the
+token-to-color mapping and the visual rules of each Rouge theme, including
+palette entries, foreground/background colors, bold, italic, underline, and
+theme metadata. The port must preserve visual intent while translating Rouge's
+token taxonomy into Semalume semantic roles and modifiers.
+
+The reference inventory seeded in this workspace contains 13 Rouge CSSTheme
+classes: `base16`, `bw`, `colorful`, `github`, `gruvbox`, `igorpro`, `magritte`,
+`molokai`, `monokai`, `monokai.sublime`, `pastie`, `thankful_eyes`, and
+`tulip`. The exact list and class names must be regenerated from the pinned
+reference version and tracked in the theme ledger. All themes must have a
+Semalume counterpart unless an owner-approved exception is recorded.
+
+Themes are presentation data. They must not be embedded in grammars or
+`.smls` semantics sources, and a grammar change must never force a theme
+rewrite. Conversely, a theme port must not change semantic token boundaries or
+invent roles that the grammar does not produce.
+
+== Separate the layers
+
+A Semalume theme operates on three inputs from the runtime: the semantic token
+stream, the canonical role and modifier vocabulary, and the requested output
+medium. It produces a medium-specific style map: CSS classes and custom
+properties for HTML, foreground/background/font properties for PDF or print,
+ANSI style codes for terminals, or editor-style token descriptors.
+
+Rouge styles combine two concerns in Ruby source: named palette colors and
+rules assigning styles to Rouge token classes. The port must extract both
+concerns as data. The palette becomes named theme palette tokens; the style
+rules become semantic selector bindings. Do not copy Ruby class definitions or
+imperatively evaluate theme code in Semalume. A generated or hand-written
+`.smlt` artifact should be reviewable, checksummed, and independent of
+any Ruby runtime.
+
+The theme artifact should contain at least:
+
+* theme identity: canonical id, display name, version, provenance, license;
+* vocabulary version and semantic selector format version;
+* palette entries with stable names and validated color values;
+* selectors mapping roles, modifiers, and optional context to style
+  properties, including inheritance and fallback declarations;
+* medium sections describing HTML/CSS, print/PDF, and ANSI behavior where they
+  differ; and
+* a checksum covering the canonical serialized artifact, plus metadata about
+  the source Rouge theme version and extraction method.
+
+== Extract the Rouge theme accurately
+
+Enumerate themes through the runtime API or source files rather than copying
+documentation tables. For each theme, record its Rouge name, class, palette
+entries, every `style` statement, and the token classes referenced. Rouge token
+classes form a hierarchy; a style on a parent token may apply to descendants
+unless a more specific style overrides it. Preserve that effective semantics
+when translating selectors. Do not lose a parent style simply because the
+source uses grouped style declarations.
+
+Rouge styles use a small set of properties: foreground color, background color,
+bold, italic, underline, and sometimes other presentation flags. Translate
+colors to the theme's canonical color format, preserving alpha, shorthand hex
+expansion, named colors, and palette references exactly enough to compare
+output. Normalize values only through documented rules, and keep an extraction
+record so a reviewer can trace a translated style back to the source rule.
+
+Some Rouge themes set background colors on many token groups. Decide explicitly
+whether a style expresses a page background, a token background, or both.
+Themes that style full-page backgrounds should do so through a dedicated theme
+surface property rather than painting every token separately. Exceptions must
+be deliberate and documented.
+
+== Map selectors to semantic roles
+
+Rouge token types are lexer-level categories. Semalume roles are semantic
+classifications. A theme must use the shared mapping table from Rouge token
+names to Semalume roles and modifiers, with per-theme overrides only when a
+documented visual intent demands them.
+
+The global mapping needs to cover every token type that the pinned Rouge
+release exposes. Build the coverage set from the token taxonomy and from every
+token actually emitted by the lexers. Parent-token inheritance and modifier
+combinations must be represented. A theme may specify a base role style and
+additional modifier-specific styles; for example, a string role may have a
+general color with a heredoc or regex modifier adjusting the style. A token with
+multiple modifiers resolves styles using the documented precedence order.
+
+Map declarations and references using syntax-supported modifiers where the
+classification source supplies them, but do not force a theme to guess program
+semantics. If a legacy theme styles `Name::Function` as green, map that to the
+canonical `entity.name.function` role and its applicable modifiers. If a legacy
+token has no exact semantic equivalent, select the closest canonical role and
+record the mapping in the shared alias table rather than assigning an unnamed
+raw token string.
+
+Legacy Rouge CSS class compatibility can be provided as an optional
+compatibility output, but it must be derived from the semantic theme mapping.
+The canonical theme remains role-based. Do not make the canonical `.smlt`
+artifact depend on Rouge class names, or the migration will cement the legacy
+taxonomy into Semalume permanently.
+
+== Inheritance, fallback, and completeness
+
+Define theme resolution precisely. At minimum, a resolver must handle:
+
+. exact role plus exact modifier matches;
+. role matches with modifier inheritance;
+. parent-role fallback where the vocabulary defines a hierarchy;
+. theme-defined aliases; and
+. a required plain-text or unmapped fallback.
+
+No token may end up with an undefined style in a valid theme. Completeness
+validation must fail if a role required by the vocabulary has neither a direct
+style nor a resolvable ancestor/default. The validator should report every
+missing role with its selector path and be run in CI for all themes.
+
+Preserve the original theme's intent when multiple selectors conflict. Review
+the effective style matrix for representative roles rather than only checking
+source-level declarations. For example, if Rouge applied bold to a parent
+Generic role and a child token only changed foreground color, the translated
+theme must retain the inherited bold effect. A theme that supplies fewer
+properties should inherit from documented parent roles rather than repeating
+defaults inconsistently.
+
+== Generate CSS and other media outputs deterministically
+
+The HTML/CSS theme output is a first-class contract. CSS emission must be
+deterministic: stable selector order, stable formatting, stable class names,
+and no dependence on hash iteration order. The serializer should support a
+configurable namespace or class prefix so multiple highlighting instances on
+one page cannot collide. CSS custom properties or generated classes must map
+back to canonical semantic roles and modifiers and must match the HTML token
+renderer's output exactly.
+
+For print and PDF output, the theme may specify a higher-contrast palette,
+different backgrounds, and print-safe decoration. Accessibility checks should
+verify contrast ratios for text/background role pairs and check that color is
+not the only distinguishing cue for important categories where the medium
+allows alternatives. Grayscale and color-blind simulations are useful review
+tools for default and print themes. A production theme must meet the project's
+agreed accessibility threshold.
+
+For ANSI and terminal output, create explicit mappings to 16-color, 256-color,
+and truecolor modes. Do not assume that the HTML hex palette can be rendered
+unchanged in a terminal. Include tests that assert the chosen ANSI mapping is
+stable and readable in common terminal color schemes.
+
+== Preserve provenance and licensing
+
+Store the pinned Rouge version, theme file path, license notice, and extraction
+command with the theme artifact metadata. Rouge is distributed under the MIT
+license and carries notices for adapted Pygments material; include the
+applicable notices in the themes repository or its NOTICE/provenance files.
+A theme derived from another theme's palette should name both sources.
+
+Do not overwrite a theme's semantic mapping with colors copied directly from a
+legacy HTML stylesheet unless the mapping is reviewed. A legacy stylesheet may
+assign the same color to unrelated tokens because its taxonomy is coarse; the
+Semalume theme should preserve the intended visual hierarchy while using the
+semantic vocabulary correctly.
+
+== Testing and completion criteria
+
+Each ported theme needs schema validation, checksum verification, completeness
+checks, deterministic output snapshots, and visual preview fixtures covering
+representative roles and modifiers. Visual previews should include at least
+one programming language, one markup language, and one embedded-language
+sample. Snapshot tests must assert generated CSS and styled token output; a
+human review checks that the overall look matches the source theme's intent.
+
+A theme is complete when its palette and effective style map are extracted,
+every required role resolves, all media outputs are deterministic and tested,
+accessibility checks pass, provenance and licensing metadata are present, and
+the theme registry pages can render its preview. The full Rouge-style port is
+complete only when every theme row in the ledger has a reviewed status and the
+mapping table covers every locale of the pinned Rouge token taxonomy.
+
+== Automated extraction and verification
+
+Theme extraction should be repeatable tooling, not a one-time manual copy.
+Build a private or tooling-side extractor that loads the pinned Rouge theme
+classes and emits an intermediate raw record of palette entries and style
+statements. The intermediate record should preserve source order, grouped
+selectors, parent token classes, and every property exactly as authored. Keep
+this generated raw record under version control with provenance metadata, then
+translate it through the shared token-mapping table into a reviewable Semalume
+theme artifact.
+
+The extractor must handle theme inheritance and base themes. Some Rouge themes
+derive from or reuse another theme's palette or style baseline; resolve the
+effective inherited behavior before translation and record the dependency. Do
+not distribute an incomplete delta unless the artifact schema explicitly
+supports theme composition. If a theme includes dynamic Ruby computations or
+values not present in the static style table, capture the computed result for
+the pinned release with a test that proves the extraction matches the rendered
+stylesheet.
+
+Run the extractor against every theme in the inventory and fail CI if a theme
+file exists in the upstream reference but has no ledger entry or artifact.
+Re-run the extractor during an upstream version refresh and produce a structured
+diff: added themes, removed themes, changed palette colors, changed selector
+styles, and changed token mappings. Review the diff like a code change. Do not
+accept a bulk rewrite of every theme when only one palette entry changed.
+
+Compare generated Semalume CSS against Rouge's rendered CSS for a selected set
+of tokens and themes. Differences are expected where semantics change role
+boundaries or class names; record them as intentional. The comparison exists to
+catch extraction mistakes such as lost bold/italic flags, swapped foreground
+and background, dropped underline, or incorrect shorthand expansion. A visual
+regression preview should include light and dark backgrounds, code with
+comments and strings, and markup with attributes.
+
+== Cross-medium consistency and theme evolution
+
+A theme is more than a hex palette. Define how its identity, display name,
+description, author/provenance, source URL, and license appear in the theme
+registry and rendered previews. Themes may have a light/dark variant or be
+paired as separate artifacts; keep the naming and manifest metadata explicit.
+Do not use a single theme file that silently switches colors based on host
+preferences unless the schema supports deterministic variants and the runtime
+resolves them through a documented selector.
+
+Medium-specific mappings should share palette tokens wherever possible. If a
+print theme adjusts a color for paper contrast, map it through a named print
+token or override rather than duplicating a raw hex value in every selector.
+This keeps theme updates coherent and makes the effective contrast matrix easy
+to audit. ANSI presets may use a different color space but should preserve the
+semantic hierarchy and readability constraints documented by the theme schema.
+
+Accessibility review must consider not only contrast ratios but also the
+distinguishability of roles when colors are close, the use of background
+colors, and behavior in high-contrast or forced-color environments. Automated
+checks can flag hard failures, while human review confirms that a theme's
+aesthetic intent survives semantic remapping. A theme that passes contrast but
+maps unrelated roles to identical styles without intent should be revised.
+
+When the semantic vocabulary changes, themes must be migrated deliberately.
+Adding a role requires a fallback style, not a broken selector. Renaming a
+role requires an alias or coordinated update across all themes and
+classification artifacts. Removing a role requires a major compatibility
+review and a migration note. Keep a machine-readable theme-version and
+vocabulary-version pairing in the artifact so runtimes can reject incompatible
+combinations instead of rendering partially unstyled code.
+
+Finally, keep theme tooling free of runtime side effects. Generating CSS or
+preview pages writes only to explicit consumer-controlled output paths and
+never into a package's installed source directory. Released themes and CSS are
+committed artifacts or deterministic outputs of the build; they are never
+compiled on demand from a mutable generator at runtime.

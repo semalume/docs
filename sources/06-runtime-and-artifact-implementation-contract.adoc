@@ -1,0 +1,252 @@
+= Semalume Authoring Specification 6: Runtime and Artifact Implementation Contract
+:doctype: standard
+:docnumber: SAS 6
+:edition: 1
+:revdate: 2026-12-16
+:copyright-year: 2026
+:language: en
+:status: draft
+
+== Purpose and scope
+
+This specification defines the contract between Semalume language definitions
+and the runtimes that execute them. It applies to the Rust core, the Ruby
+runtime using Magnus, the Python runtime using PyO3, the TypeScript runtime
+using wasm, and any additional implementation that consumes compiled packages (build outputs).
+A runtime is not a separate semantic authority; all runtimes must produce the
+same canonical token stream for the same artifacts and input.
+
+The architecture follows the Parsanol fleet pattern: one Rust engine owns
+artifact loading, parsing orchestration, tokenization, classification, theme
+resolution, and serialization; language bindings are thin surfaces over the
+core. The runtime contract must be explicit enough that independent engineers
+and agents can implement bindings without guessing at serialization, offsets,
+error handling, or memory ownership.
+
+== Artifact formats and integrity
+
+A language definition ships DSL sources and their compiled package pair (build outputs):
+
+* a PARG grammar artifact produced from `<language>.parg`, describing the
+  portable grammar, entries, capture shapes, tables, provenance metadata, and
+  embedded source; and
+* a compiled semantics package produced from `<language>.smls` (kind `semalume.semantics`),
+  describing classification bindings, role/modifier rules, embedded-language
+  declarations, vocabulary version, and the paired grammar identity and source
+  hash.
+
+Use explicit versioned envelope schemas. A Semalume artifact must record its
+kind, schema version, language identity, compiler version or identity,
+vocabulary version, grammar source hash, artifact checksum, and any companion
+manifest references. The checksum is computed over the canonical serialized
+envelope excluding the checksum field itself. Canonical JSON rules, including
+key ordering, number formatting prohibitions where checksums apply, and UTF-8
+escaping, must be shared with Parsanol's artifact specification rather than
+invented independently.
+
+On load, every runtime must verify structure, schema version, checksum, and
+grammar pairing before parsing any source. Failure is loud and typed:
+missing artifact, malformed JSON, unsupported schema version, checksum
+mismatch, grammar hash mismatch, missing table file, and unreadable embedded
+source are distinct error conditions. A loader must never fall back silently
+to an unverified artifact or an embedded guess. Table paths are resolved
+relative to the artifact directory as specified by the shared artifact
+contract.
+
+Artifacts are immutable data. Loading must never mutate an artifact on disk or
+in a shared cache. Implementations may cache verified artifacts in memory keyed
+by content checksum and version, but cache entries must not change observable
+results.
+
+== Token stream model
+
+The canonical token-stream model is shared across runtimes. It represents an
+ordered sequence of tokens derived from the parse tree and classification
+bindings. Each token carries an exact byte offset and byte length in the
+original UTF-8 source, plus one-based line and column positions, a semantic
+role, a modifier set, an optional scope or path, and optional embedded-language
+identity and recovery metadata. Whether nested scope structure is represented
+as a tree or as separate scope events is an implementation detail above the
+canonical serialization, but the semantic content must be identical.
+
+Token streams must satisfy total coverage: every byte belongs to exactly one
+leaf token, trivia token, whitespace token, or explicit unparsed/recovered
+span. Nested structural scopes may contain child tokens, but leaf coverage must
+not double-count source bytes in a way that breaks slicing. Whitespace and line
+breaks must be preserved so HTML and text serializers can reproduce the source
+exactly. Empty input produces an empty but valid stream. Multi-byte UTF-8
+characters must never split across spans, and line/column calculation must be
+consistent for LF and CRLF input.
+
+Recovery spans are part of the contract. When parsing fails partially, the
+runtime must return all successfully recognized prefix and recovered tokens,
+plus explicit markers for unparsed, invalid, or recovered regions. The
+highlighting API must not raise merely because source is malformed. Diagnostics
+about expected tokens or failed rules are exposed separately from the token
+stream so callers can ignore diagnostics without losing partial highlighting.
+Recovery behavior must be deterministic and identical across runtimes on the
+shared malformed corpus.
+
+== Classification and theme resolution
+
+The classification evaluator walks the parse tree and applies the paired
+Semalume artifact's bindings. Binding evaluation order, context matching,
+modifier accumulation, precedence, and fallback must match SAS 2 and the
+classification artifact schema. Unknown roles, unknown paths, and invalid
+modifiers are compile-time/load-time errors in strict mode; runtime
+implementations must not guess. When a grammar permits unbound nodes, the
+documented default role applies and the result is recorded in diagnostics if
+the caller requests strict reporting.
+
+Theme resolution takes the semantic stream plus a verified theme artifact. It
+resolves styles by role, modifiers, context, inheritance, and fallback without
+mutating the semantic roles. Theme resolution yields a medium-neutral styled
+stream; serializers for HTML/CSS, ANSI, PDF-ready style data, and JSON consume
+that stream. Styling failures—missing theme, invalid schema, unresolved role—
+must produce typed errors or documented fallback diagnostics, never silently
+drop tokens.
+
+Runtime code should keep classification, theme resolution, and output
+serialization as separate modules. This separation lets callers ask for a token
+stream without a theme, apply multiple themes to one stream, or feed the stream
+into PDF or editor pipelines. Presentation assumptions must never leak back
+into parsing or classification.
+
+== Cross-runtime parity and API behavior
+
+Every runtime must expose equivalent operations: load and verify artifacts;
+tokenize with a selected language entry; collect diagnostics; resolve a
+theme; serialize to HTML/CSS, ANSI, or canonical JSON; and report artifact and
+engine versions. Naming may be idiomatic per language, but the data contract
+and error categories must align. Binding layers should avoid constructing a
+second parser, a second canonicalizer, or a second theme resolver in the host
+language; bind the Rust core so behavior cannot drift.
+
+The Rust core should follow the fleet architecture:
+
+* a library crate containing artifact loading, tokenization, classification,
+  theme resolution, serializers, and error types;
+* a C ABI crate for native bindings that exposes opaque handles, explicit
+  ownership and free functions, stable error codes, and UTF-8-safe input/output
+  buffers;
+* a wasm-bindgen target consumed by the TypeScript package, with browser-safe
+  APIs and no implicit Node dependencies; and
+* a shared conformance test harness invoked by every runtime package.
+
+Ruby uses a Magnus native extension with a gem structure and build conventions
+mirroring the Parsol fleet. Python uses a PyO3 extension with a modern Python
+package layout and release wheels built in CI. TypeScript wraps the wasm
+output with typed declarations, separate browser/node exports, and wasm
+freshness checks. Release automation and version numbers remain owner
+decisions; runtimes must not choose library version floors or release versions
+unilaterally.
+
+Bridge code must release the host language's global lock during long Rust
+parsing operations where the binding model permits it, must convert Rust
+errors into documented host exceptions without panics crossing the boundary,
+and must define clear byte versus character handling for host string types.
+Host APIs should return immutable token/role objects or plain views that cannot
+invalidate underlying WASM/native memory. Memory leaks and double frees are
+runtime defects and must be covered by tests.
+
+== Output serialization and security
+
+HTML output must escape source text and attribute values according to HTML
+context rules. Token classes or CSS custom properties must come from the theme
+contract, not from source-controlled text. Rendering must preserve whitespace,
+newlines, and exact source slicing. Serializers must be deterministic: stable
+class order, stable style order, and stable byte output for the same input,
+artifact, theme, and runtime version.
+
+ANSI output maps the styled stream to SGR codes, supports configurable color
+depth, and does not inject arbitrary terminal escape sequences from source.
+PDF/JSON outputs expose enough structured style and span information for the
+downstream renderer without requiring a theme's Ruby implementation. JSON
+token-stream output is canonical and checksum-friendly for conformance tests.
+
+Security review should cover HTML/attribute escaping, CSS injection from theme
+or metadata values, path traversal in artifact/table references, oversized
+artifact or input denial of service, recursion limits for embedded languages,
+and safe handling of malformed UTF-8 where the host language permits bytes.
+Artifact loading should not perform network requests.
+
+== Verification requirements
+
+A runtime change is ready when it loads a valid artifact pair, rejects every
+negative artifact case, passes the shared corpus with byte-identical canonical
+token streams, preserves source text on round-trip, handles recovery and
+embedded-language fixtures, rejects unsafe theme/input cases, and reports
+deterministic errors. Benchmarks should record cold/warm artifact load,
+tokenization throughput, recovery behavior, and memory use; regressions beyond
+an agreed threshold require explanation. Conformance receipts must identify the
+exact artifact checksums and engine versions used.
+
+== Diagnostics, caching, and error taxonomy
+
+Runtimes must expose a stable diagnostics model rather than only throwing
+strings. A load diagnostic identifies the artifact path, kind, schema version,
+and failing field or checksum. A parse diagnostic identifies the language,
+entry, source position, expected token or rule, and whether recovery was
+applied. A classification diagnostic identifies the `.smls` binding or path
+that could not resolve and suggests a valid role only when unambiguous. A theme
+diagnostic identifies the theme id, selector, property, and offending value.
+Errors visible to host languages must map from one core error taxonomy so a
+Ruby exception and a Python exception describe the same failure class and
+fields.
+
+Loading and verification should be cached by artifact content checksum rather
+than mutable path, because immutable artifacts may be installed at different
+paths and loaded concurrently. Cache entries include the verified envelope,
+parsed grammar/classification structures, table data, and compiler/version
+metadata. The cache must not expose mutable internal references to callers and
+must be safe under concurrent use. If a caller requests a fresh verification
+after changing files on disk, the content checksum determines whether old cache
+entries remain valid.
+
+Diagnostics must not alter token streams. A caller that ignores diagnostics
+still receives the deterministic partial token stream and recovery markers;
+strict callers can fail or highlight diagnostics. Trace mode may record binding
+decisions, rule matches, and theme matches for a span, but traces are keyed to
+the same deterministic data and must not leak host-language object pointers or
+randomized iteration order.
+
+Artifact discovery is explicit. Given a language identifier and registry
+location, the loader may resolve a manifest to artifact paths, but it must
+verify all referenced checksums and pairings. It must not search the network,
+silently pick the first matching file, or load a mismatched grammar and
+classification pair. When a manifest lists both source and compiled forms, the
+runtime consumes the compiled package (compiled from DSL sources at build time) and never compiles source on the fly in a
+production path.
+
+== Packaging, version stamps, and release checks
+
+Every runtime exposes an engine/version stamp and the artifact schema versions
+it supports. Version checks happen before parsing so a newer artifact schema
+fails with a clear unsupported-version error rather than partial parsing.
+Bindings must know which core build they embed; precompiled native gems, Python
+wheels, npm packages, and wasm assets carry matching version metadata. CI
+should test a clean installation of each package with a shared fixture, not
+only a source checkout.
+
+Build outputs are deterministic and traceable. Sealed artifacts are generated
+by pinned compiler/tool versions, and CI verifies that rebuilding produces the
+same checksum. Wasm/native assets are refreshed only by the documented scripts
+and freshness checks; they never drift silently. Host packages must not write
+generated content into their installed package directory at consumer runtime.
+Generated CSS, previews, or artifacts belong in explicit consumer-controlled
+output paths or committed build outputs.
+
+Release automation must follow the organization's owner-approved policy.
+Automation prepares pull requests, verifies tests, and records receipts, but
+does not choose a new release version or push tags without explicit owner
+direction. Commit and release identities must be real configured identities;
+fabricated bot names or AI-attribution footers are prohibited. Downstream
+integration checks should run against the published dependency set and assert
+positive content—such as expected tokens appearing in rendered HTML—rather
+than accepting silent empty output.
+
+Finally, the runtime contract must be documented with executable examples.
+Each language binding includes a minimal artifact-load, tokenize, theme, and
+serialize program in its README that CI compiles or executes. When a schema
+version changes, update all four examples and their conformance receipts in the
+same change. Documentation that cannot be executed is not a binding contract.

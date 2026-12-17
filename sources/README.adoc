@@ -1,0 +1,34 @@
+= Semalume Authoring Specifications — Draft Index
+:doctype: article
+:revdate: 2026-12-16
+:language: en
+:status: draft
+
+This directory contains the draft authoring specifications for the
+Semalume syntax-highlighting system. Each document is a standalone
+approximately 2,000-word specification covering how to design, write, test,
+port, or govern Semalume language syntax and themes.
+
+* `01-designing-semalume-grammars.adoc` — designing PARG code-language grammars for Semalume.
+* `02-writing-semalume-classification-sources.adoc` — writing `.smls` semantics sources, bindings, roles, and tests.
+* `03-testing-semalume-language-syntax.adoc` — testing grammars, classification, corpora, recovery, runtime parity, and security.
+* `04-porting-rouge-lexers.adoc` — porting every Rouge lexer into PARG and `.smls`.
+* `05-porting-rouge-styles-to-semalume-themes.adoc` — porting every Rouge CSS theme into Semalume theme artifacts.
+* `06-runtime-and-artifact-implementation-contract.adoc` — implementing artifact loaders, token streams, theme resolution, and bindings.
+* `07-embedded-languages-and-incremental-highlighting.adoc` — composing embedded languages and incremental highlighting.
+* `08-provenance-governance-and-release.adoc` — provenance, licensing, reviews, release gates, and the Rouge migration ledger.
+* `09-model-driven-component-architecture-and-language-server.adoc` — model-driven metamodel, component contracts, formatting, incremental computation, and LSP 3.18/3.19 readiness.
+
+Naming conventions used by these drafts (DSL sources are authored; JSON packages
+are build outputs under `build/artifacts/`):
+
+* Language: **Semalume** (the Semalume model DSL family).
+* PARG grammar source: `.parg` (compiled package: `.parg.json`).
+* Semantics DSL source: `.smls`, root `semalume_semantics "1.0" language <id> { … }`
+  (compiled package: `.smls.json`, kind `semalume.semantics`).
+* Theme DSL source: `.smlt`, root `semalume_theme "<id>" { … }`; derived flavor themes add
+  `extends "<base>"` (compiled package: `.smlt.json`, kind `semalume.theme`).
+* Formatting DSL source: `.smlf`, root `semalume_formatting "<id>" { … }`
+  (compiled package: `.smlf.json`, kind `semalume.formatting`).
+
+These files are working drafts on the branch `docs/semalume-authoring-specs`.
