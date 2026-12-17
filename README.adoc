@@ -64,8 +64,6 @@ LutaML specifications::
 
 `sources/`:: source files for the Semalume specifications in Metanorma format.
 `sources/<N>/document.adoc`:: specification number `<N>`.
-`models/`:: LML model definitions and generated schemas used by the
-specifications.
 `drafts/`:: earlier draft authoring notes retained for provenance only; not
 normative.
 
