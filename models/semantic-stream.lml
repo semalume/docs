@@ -72,6 +72,7 @@ models SemalumeStreams {
 
     mapping xml {
       element "source"
+      namespace SemalumeStream
       map_attribute "encoding" encoding
       map_attribute "byte-length" byte_length
       map_attribute "sha256" sha256
@@ -107,6 +108,7 @@ models SemalumeStreams {
 
     mapping xml {
       element "provenance"
+      namespace SemalumeStream
       map_attribute "grammar-checksum" grammar_checksum
       map_attribute "grammar-source-hash" grammar_source_hash
       map_attribute "semantics-checksum" semantics_checksum
@@ -143,6 +145,7 @@ models SemalumeStreams {
 
     mapping xml {
       element "token"
+      namespace SemalumeStream
       map_attribute "offset" offset
       map_attribute "length" length
       map_attribute "role" role
@@ -178,6 +181,7 @@ models SemalumeStreams {
 
     mapping xml {
       element "diagnostic"
+      namespace SemalumeStream
       map_attribute "code" code
       map_attribute "severity" severity
       map_attribute "message" message
