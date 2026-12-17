@@ -1,0 +1,22 @@
+---
+metanorma:
+  source:
+    files:
+      - sources/1/document.adoc
+      - sources/2/document.adoc
+      - sources/3/document.adoc
+      - sources/4/document.adoc
+      - sources/5/document.adoc
+      - sources/6/document.adoc
+      - sources/7/document.adoc
+      - sources/8/document.adoc
+      - sources/9/document.adoc
+      - sources/10/document.adoc
+      - sources/11/document.adoc
+      - sources/12/document.adoc
+      - sources/13/document.adoc
+      - sources/14/document.adoc
+
+  collection:
+    organization: "Semalume"
+    name: "Semalume specifications"

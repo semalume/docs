@@ -1,0 +1,296 @@
+= Semalume Authoring Specification 9: Model-Driven, Componentized Architecture and Language-Server Readiness
+:doctype: standard
+:docnumber: SAS 9
+:edition: 1
+:revdate: 2026-12-16
+:copyright-year: 2026
+:language: en
+:status: draft
+
+== Purpose and scope
+
+Semalume is not merely a syntax lexer or a color theme format. It is a
+model-driven, model-centric language platform intended to support complete code
+highlighting, formatting, semantic analysis, and language-server behavior across
+many languages and runtimes. This specification defines the architectural
+requirements that keep language definitions, tools, and services composable and
+ready for SOTA 2027 capabilities without redesigning the core.
+
+Every Semalume language is described by a typed, versioned, serializable model
+graph. Highlighting, token streams, themes, formatting edits, diagnostics,
+symbols, hover information, completion, navigation, and LSP responses are all
+projections or services over that model graph rather than independent ad-hoc
+implementations. Components are independently versioned parts of the model and
+engine. A new capability should extend the model or add a component without
+rewriting every language definition.
+
+== The model-centric invariant
+
+One model graph is the source of truth. For a document, the model includes the
+lossless concrete syntax tree, its semantic classification, symbols and scopes,
+diagnostics, embedded-language regions, formatting state, and presentation
+styles. A token stream is a projection of the syntax and semantic models. An
+HTML rendering is a projection through a theme. A formatting edit is a
+projection of the formatting model over the syntax tree. An LSP semantic-token
+response is an encoding of the same semantic tokens using a negotiated legend
+and position encoding. A hover response is a query over the semantic model.
+
+No language feature may invent a second truth. If highlighting needs a token
+boundary, the concrete syntax model must provide it. If hover needs a symbol
+definition, the semantic model must own the symbol, not a hard-coded string
+lookup in the LSP adapter. If formatting needs comment placement, the concrete
+syntax model must preserve trivia and the formatting model must describe
+attachment rules. Protocol adapters are thin, deterministic translations of
+model results.
+
+Models are data, not host-language logic. The language definition, manifest,
+node-kind schema, classification rules, diagnostic catalog, formatting rules,
+capability declarations, and theme selectors must be declarative, versioned,
+and checksummed. Imperative host-specific code is limited to engines that
+evaluate the models and to explicitly declared extension providers with stable
+contracts. Model definitions should be authored in a typed modeling language
+or schema and compiled into runtime types and serialization mappings so that
+all runtimes share one shape. Hand-written serialization of model objects in
+individual host languages is prohibited.
+
+== The model stack
+
+The Semalume metamodel defines at least the following model families, each with
+its own schema version and validation rules.
+
+*Language model.* Identity, display name, aliases, file globs, MIME types,
+entries, capability declarations, component versions, provenance, license, and
+artifact references. This model drives registry pages, language detection,
+runtime loading, and capability negotiation.
+
+*Grammar model.* The PARG grammar source and compiled grammar artifact,
+including entry roots, rule names, capture shapes, trivia handling, recovery
+points, tables, and imports. It defines what source structures exist.
+
+*Concrete syntax model.* A lossless concrete syntax tree (CST) with node kinds,
+field names, child ordering, trivia/comments, error and recovery nodes, source
+spans, and stable node identity. Node kinds and fields are defined by a
+model-derived schema linked to the grammar, not invented ad hoc by each
+runtime. Every token and recovery region in the tree maps to exact source bytes;
+line/column mapping and UTF-8/UTF-16 position conversion are shared services.
+
+*Semantic model.* Semantic token classifications (roles and modifiers from the
+canonical vocabulary), lexical scopes, symbols, declarations/references,
+optional type/value names, embedded-language regions, and semantic overlays.
+The first level is syntax-backed classification from `.smls` bindings; the
+model is extensible with later analysis providers that refine ambiguity without
+changing syntax node boundaries. Semantic-model objects carry stable identities
+so highlighting, navigation, hover, completion, and diagnostics share them.
+
+*Diagnostic model.* Structured diagnostics with stable codes, severity,
+message references, source spans, related locations, tags, fixes/code actions,
+and provenance. Diagnostics are model objects serialized to LSP, SARIF, CLI,
+and HTML; the LSP adapter does not hand-roll its own diagnostic strings.
+
+*Formatting model.* Declarative formatting rules and layout policy over the CST:
+indentation, whitespace, spacing, line-breaking preferences, comment
+attachment, alignment, grouping, and configurable style options. The model
+describes transformations from a CST to formatted text while preserving syntax
+and recoverable source content. Formatting must be idempotent and safe on
+malformed input.
+
+*Theme/presentation model.* Semantic role/modifier selectors mapped to styling
+for CSS/HTML, print/PDF, ANSI, and editor/Semantic Token presentation, with
+theme metadata, checksums, and vocabulary version.
+
+*Service/capability model.* Declarative capability declarations for
+highlighting, formatting, diagnostics, hover, completion, definition,
+references, document symbols, folding, selection ranges, code actions, inlay
+hints, rename, and other language-server features. Each capability names its
+provider component, required model queries, supported options, and protocol
+mapping.
+
+*Composition model.* Imports, overlays, inheritance, embedded-language
+delegation, and multi-language document routing. Composition is explicit and
+cycle-checked; components can be reused without a monolithic language-specific
+engine.
+
+*Conformance and provenance model.* Corpus references, artifact checksums,
+pinned source revisions, license notices, engine versions, and receipts. These
+records make the rest of the model graph auditable and reproducible.
+
+Every model graph is canonicalizable. Artifacts that carry models include
+schema version, producer version, and checksum; loaders verify them and reject
+incompatible versions. Models may reference other models by content checksum,
+which allows independent component updates without silent drift.
+
+== Componentized architecture
+
+Semalume must be built from replaceable, independently testable components with
+explicit contracts:
+
+.Syntax component: loads a compiled PARG grammar, builds the lossless CST with
+recovery nodes, and exposes queries over node kinds, fields, spans, and
+trivia. It knows nothing about colors or formatting preferences.
+
+.Classification component: evaluates `.smls` bindings over the CST to
+produce the semantic token model and embedded-language declarations. It knows
+nothing about host protocols.
+
+.Analysis component (optional and pluggable): supplies symbols, scopes,
+references, type information, and semantic overlays. It enriches the semantic
+model and may power hover, navigation, completion, and rename.
+
+.Diagnostics component: evaluates declarative rules or registered providers
+against models and emits structured diagnostics and code actions.
+
+.Formatting component: interprets the formatting model against the CST and
+produces text edits for whole documents, ranges, and on-type triggers. It is
+deterministic, idempotent, and independent of editor UI.
+
+.Presentation component: resolves themes and serializes styled streams to
+HTML/CSS, ANSI, PDF/JSON, and editor token descriptors.
+
+.Language-service component: a protocol adapter that negotiates capabilities,
+maps client position encodings, routes requests to model services, handles
+incremental document sync, cancellation, and serializes model results as LSP
+responses. It contains no language-specific parsing logic.
+
+.Composition/routing component: manages multi-language documents and embedded
+regions, forwards queries to nested language components, and remaps positions
+across component boundaries.
+
+.Conformance/registry component: loads manifests, publishes language/theme
+catalog data, runs corpus and protocol tests, and enforces version/provenance
+policy.
+
+Components communicate through the model graph and typed APIs, not through
+hidden global state. Each component has an engine version, capability manifest,
+and dependency declaration. A missing optional component must degrade
+predictably (for example, highlighting still works without type analysis;
+formatting reports unsupported rather than crashing).
+
+== Highlighting and semantic tokens at SOTA 2027
+
+Highlighting is the projection of semantic tokens through roles/modifiers and a
+theme. The canonical token vocabulary remains language-agnostic, while each
+language supplies richer syntax-backed classifications and optional semantic
+overlays. The model must support nested scopes, embedded-language identity,
+recovery markers, and total source coverage.
+
+For editors, the language service encodes semantic tokens per the Language
+Server Protocol: negotiated token type/modifier legends, relative 5-integer
+token encoding, full/range/delta requests, and position-encoding negotiation
+(UTF-8/UTF-16/UTF-32). Semantic token deltas should be derived from the
+incremental model rather than recomputed as a textual diff of responses. The
+server must handle clients without semantic-token support by exposing syntax
+tokens or falling back to a documented client capability. The canonical model
+also supports forward-compatible LSP 3.19 features and syntax-token
+augmentation where negotiated; protocol versions are capability-gated, not
+hard-coded.
+
+Highlighting must remain fast on large files, recoverable on malformed input,
+and deterministic across Rust, Ruby, Python, and wasm. Incremental highlighting
+uses stable node identities and dependency queries so edits invalidate only
+affected syntax/semantic/theme projections. Cache entries are content-addressable
+by artifact checksum and document version; stale responses are never returned.
+
+== Formatting at SOTA 2027
+
+Formatting is a first-class projection, not string surgery. The formatter
+consumes a lossless CST and a formatting model and emits text edits. It must
+preserve comments and trivia, preserve the semantic token stream (formatting
+must not change code meaning except through explicitly modeled transformations),
+and be idempotent: formatting formatted text yields no edits. It must operate
+on incomplete/malformed trees without destroying the source; unsafe regions are
+left untouched or reported as skipped.
+
+The formatting model should use a structured layout representation (for example
+a Wadler/Prettier-style document algebra with groups, indentation, line breaks,
+soft lines, and join operations) or an equivalent typed layout IR, driven by
+declarative per-node rules from the model. Configuration options such as
+indentation width, line width, line endings, trailing whitespace, and final
+newline are model fields with explicit defaults and validation. Language-specific
+rules live in the language's model, not in a shared hard-coded switch.
+
+Support full-document formatting, range formatting, and on-type formatting.
+Range formatting must be minimal and stable: formatting a subrange does not
+rewrite unrelated text, and applying a range format over a whole document is
+equivalent to full formatting where the model says so. LSP 3.18 supports
+formatting multiple ranges; the service model should be able to represent that
+operation and map it to the protocol when negotiated. Formatting tests must
+assert idempotence, text-edit minimality, token-stream preservation,
+comment/trivia preservation, malformed-input safety, and performance budgets.
+Property-based tests over generated and mutated syntax trees are strongly
+recommended.
+
+== Language-server behavior and capabilities
+
+The language service targets a modern LSP baseline, with LSP 3.18 as the stable
+baseline and LSP 3.19 features gated by capability negotiation as the upstream
+specification evolves. At minimum, the capability model and adapters must cover:
+
+* document synchronization, incremental edits, versioned documents, and
+  position-encoding negotiation;
+* diagnostics via push and pull models, related information, code actions, and
+  stable diagnostic codes/tags;
+* semantic tokens full, full/delta, and range requests with legend negotiation;
+* hover, completion and completion resolve, definition/declaration,
+  references, rename, and document highlight;
+* document and workspace symbols, folding ranges, selection ranges, and inlay
+  hints;
+* document, range, and on-type formatting;
+* document links, code lens, code actions and code-action resolve where
+  applicable; and
+* workspace configuration, file-watching invalidation, cancellation, progress,
+  and deterministic request ordering.
+
+Every LSP response is derived from model queries. Position conversion between
+the model's byte/UTF-8 offsets and the client's negotiated encoding is a shared
+service with boundary tests for astral-plane Unicode, combining marks, CRLF,
+and EOF positions. The language service should support embedded-language
+routing: a request in an embedded region is dispatched to the nested language
+component with remapped positions and results. Multi-language documents and
+composition overlays are modeled explicitly.
+
+The same model services should be exposed through other transports and
+consumers: CLI inspection, wasm/browser integration, documentation renderers,
+and structured APIs for agents. The LSP server is one adapter, not the place
+where language semantics live. A protocol-level conformance suite must exercise
+initialize/capabilities, document sync, diagnostics, semantic tokens and
+deltas, formatting (including ranges), hover/navigation/completion, embedded
+languages, cancellation, and invalid-request handling.
+
+== Incremental computation and performance
+
+Interactive highlighting, formatting, and language-server features require
+incremental computation over a lossless parse tree. Follow proven architectures
+such as Salsa-style memoized query graphs, immutable green/red syntax trees, or
+equivalent content-addressed incremental models: queries take stable input
+revisions and return model values, changes invalidate only affected queries,
+and callers can cancel stale work. The incremental engine must be deterministic:
+same final text and artifacts produce the same model and response, regardless
+of edit history.
+
+Performance budgets cover cold/warm artifact loading, initial parse, keystroke
+edits, incremental semantic-token deltas, formatting (full/range/on-type),
+embedded-language dispatch, memory usage, and server latency. Benchmarks must
+be reproducible and recorded with engine/artifact versions. Resource limits
+bound file size, nesting depth, embedded recursion, and query concurrency; a
+limit produces a deterministic model diagnostic rather than a crash.
+
+== Research alignment and evolution
+
+The architecture follows the convergence of modern language tooling: LSP
+3.18/3.19 for editor protocols and semantic tokens; tree-sitter, Lezer, and
+similar systems for lossless incremental CSTs, error recovery, highlight
+queries, locals, and injections; rust-analyzer/Salsa, Roslyn, and TypeScript
+compiler service patterns for immutable syntax trees, semantic models, and
+incremental queries; Langium, Xtext, MPS, and EMF/MOF-style model-driven
+language engineering for grammar-derived metamodels and generated language
+services; SCIP/LSIF for exportable code-intelligence indexes; and Wadler-style
+pretty-printing/Prettier/Biome/dprint architectures for safe, composable
+formatters. Semalume should absorb these proven ideas as model-level contracts,
+not copy one implementation's accidental details.
+
+Evolution is capability-based. New LSP features, formatter layout primitives,
+analysis overlays, or theme media are added as model/component capabilities
+with negotiation and tests. Existing languages remain valid when optional
+features are absent. Model schema versions and artifact checksums govern
+compatibility, and every new component ships with contract tests and
+documentation.

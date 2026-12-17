@@ -1,0 +1,319 @@
+= SML 11: Semalume embedded languages and multilingual streams
+:docnumber: 11
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: Semalume embedded languages and multilingual streams
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the Semalume model-driven syntax highlighting platform. It specifies how a semantics source declares embedded languages, how compiled semantics packages carry those declarations, how a runtime loads the embedding closure and delegates regions of a token stream to nested grammars, how embedded tokens are attributed to their language, and the requirements that make the resulting multilingual streams deterministic, boundary-exact, and reproducible across runtimes.
+
+== Introduction
+
+Real source files rarely contain exactly one language. An HTML document contains JavaScript in a `script` element and CSS in a `style` element; a Markdown document contains fenced code blocks in many languages; template languages embed a host language inside their own; a programming language may embed expression, query, or configuration fragments inside strings or heredocs. A tokenizer that treats the whole file as one language either flattens those regions into the outer role — losing all inner structure — or re-parses with regular expressions outside the grammar model.
+
+Semalume models embedding explicitly. The outer (host) grammar recognizes the boundaries of the embedded region and keeps its wrapper tokens. The semantics source declares a selector on the outer grammar and states that the region selected by that selector is parsed by a nested grammar and entry. The nested language is a complete Semalume language with its own PARG grammar package and `semalume.semantics` package. At runtime the delegated region is tokenized by the nested language and the resulting tokens replace the outer token for that region. The result is a flat token stream in which tokens carry a role from the shared vocabulary and, where they came from a delegation, an optional `language` member identifying the embedded language. A stream whose tokens carry language provenance from more than one language is a multilingual stream.
+
+Embedded-language support is a composition feature, not a second grammar language. Declarations are validated at compile time against the host grammar's captures and against the nested grammar source. Loading is a deterministic closure over artifacts. Delegation is bounded in depth and guarded against direct and indirect cycles. Inner failures are isolated so that a malformed inner fragment does not destroy the outer tokens that surround it, and inner regions do not leak spans outside their boundaries.
+
+This document is normative for the declaration syntax in `.smls`, the compiled `embedded` array, the resolution and loading of the embedding closure, the delegation algorithm, depth and cycle limits, embedded token attribution, offset and boundary requirements, the diagnostics emitted for embedded processing, and the serialization obligations that make multilingual streams interoperable.
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as described in RFC 2119 and RFC 8174.
+
+== Scope
+
+This document specifies:
+
+* the `embed` statement in `.smls` sources: its selector, nested grammar source reference, entry, optional `max_depth`, derived language identifier, and compile-time checks;
+* the compiled `embedded` declaration array and its normalization;
+* the embedding closure: how nested grammar packages and nested semantics packages are located relative to the host package, how on-disk loading and in-memory loading behave, and the determinism and cycle-safety requirements;
+* the runtime delegation algorithm: selector matching, region slicing, recursive tokenization, depth and cycle limits, fallback on missing or failed languages, and the embedded diagnostics;
+* embedded token attribution through the `language` member, and the requirements on offsets, boundaries, ordering, and total coverage;
+* representation of embedded tokens in semantic streams (SML 6), syntax streams and the lossless CST (SML 7), presentation (SML 8), and protocols (SML 10), with model serialization by reference to LutaML;
+* conformance classes and test obligations for declarations, loaders, runtimes, and multilingual streams.
+
+This document does not define the PARG grammar language or the PARG artifact format (Parsanol PN 1, PN 2, PN 5, PN 6, PN 7); the `.smls` syntax or package envelope in general (SML 2); the vocabulary (SML 5); the semantic stream model and its serialization (SML 6); the syntax stream, lossless CST, incremental model, and diagnostics (SML 7); theme resolution or projections (SML 3, SML 8); package distribution and build layout (SML 9); the protocol surfaces (SML 10); or conformance corpora as a whole (SML 13). Model declarations and JSON/XML serialization mappings referenced here are those of LutaML RS 3001, RS 3006, and RS 3010.
+
+== Normative references
+
+* Parsanol Specification PN 1 — PARG — The Parsanol grammar language.
+* Parsanol Specification PN 2 — The PARG artifact format.
+* Parsanol Specification PN 5 — PARG testing and rule documentation.
+* Parsanol Specification PN 6 — Capture schema format.
+* Parsanol Specification PN 7 — Conformance protocol: corpora, promotion, and the pending ledger.
+* LutaML RS 3001 — LutaML Language.
+* LutaML RS 3006 — XML Namespaces.
+* LutaML RS 3010 — LML declarations.
+* SML 1 — Semalume architecture, terminology, and model layers.
+* SML 2 — The Semalume semantics language (`.smls`) and `semalume.semantics` package.
+* SML 3 — The Semalume theme language (`.slt`) and `semalume.theme` package.
+* SML 5 — Semalume vocabulary, roles, and modifiers.
+* SML 6 — The Semalume semantic stream model and serialization.
+* SML 7 — The Semalume syntax stream, lossless CST, incremental model, and diagnostics.
+* SML 8 — The Semalume presentation model and media projections.
+* SML 9 — Semalume packages, manifests, build layout, and data distribution.
+* SML 10 — Semalume protocols: LSP 3.18/3.19 and the Semalume Model Protocol (SMP).
+* SML 13 — Semalume conformance, corpora, runtime parity, and benchmarking.
+* RFC 2119 and RFC 8174 — Key words for use in RFCs to Indicate Requirement Levels.
+
+== Terms and definitions
+
+[cols="1,4",options="header"]
+|===
+| Term | Definition
+| host language | The language whose token stream is being produced. Its grammar and semantics are the outermost layer of the document.
+| embedded language | A language named by an embedded declaration whose grammar and semantics tokenize a region selected by the host language.
+| nested grammar | The PARG grammar source (or its compiled package) that the embedded declaration names, together with the declared entry.
+| nested semantics | The `semalume.semantics` package of the embedded language, resolved by the embedded language identifier.
+| embedded declaration | The `embed <selector> with grammar "<path>" entry "<entry>" [max_depth <N>]` statement in a `.smls` source, and its compiled object in the `embedded` array.
+| embedded region | The source span covered by the outer grammar leaf whose capture or capture path matches an embedded declaration.
+| delegation | The runtime act of parsing an embedded region with the nested language and replacing the outer leaf token with the resulting tokens.
+| embedded closure | The set of language identifiers reachable from the host through `embedded[].language` edges of compiled semantics packages, together with the packages those identifiers resolve to.
+| embedded token | A token produced by a delegation. It carries a `language` member naming the embedded language and may carry any role and modifier names from the vocabulary.
+| language attribution | The value of a token's optional `language` member, or its absence for a host-language token.
+| multilingual stream | A token stream whose tokens include embedded tokens attributed to one or more embedded languages in addition to the host language.
+| depth | The number of delegation steps taken from the host before entering a region. The host is at depth 0; entering a top-level embedded language is at depth 1.
+| cycle | A delegation path that would re-enter a language already active on the delegation stack.
+| boundary | The byte range of the embedded region. Nested tokens must lie within it and the outer wrapper tokens lie outside it.
+| provenance | The language identity attached to a token, together with its exact offset, length, line, column, role, and modifiers.
+|===
+
+== Embedded declarations in semantics sources
+
+=== Syntax
+
+An embedded declaration is a statement of the `.smls` source (SML 2):
+
+[source]
+----
+embed <selector> with grammar "<path>" entry "<entry>" [max_depth <N>]
+----
+
+The statement is subject to the lexical rules of SML 2: it occupies one line, comments start at `#` outside quoted strings, and the keywords are case-sensitive. Its components are:
+
+[cols="1,1,3",options="header"]
+|===
+| Component | Syntax | Meaning
+| Selector | one identifier, dots allowed | A capture name or a dot-separated capture path of the paired host grammar. A selector containing a dot is classified as kind `path`; otherwise as kind `rule`.
+| Grammar source | quoted string | A PARG DSL source path (`.parg`, PN 1), resolved relative to the directory containing the `.smls` source. By convention nested languages live in sibling language directories, so the reference form is `"../<nested>/<nested>.parg"`.
+| Entry | quoted string | The entry of the nested grammar to tokenize the region with.
+| Depth | `max_depth <integer>` | Optional positive integer bounding delegation depth for this region. Default value 4. Values below 1 are rejected at compile time.
+|===
+
+The selector is validated against the captures produced by the declared host grammar entry exactly as a binding selector is (SML 2): a `rule` selector MUST equal a capture name of the entry; a `path` selector MUST have at least two segments and every segment MUST equal a capture name of the entry. A selector that fails validation yields `unknown-rule`, `invalid-path`, or `unknown-path`. The selector kind and the exact equality rules used at runtime are defined in clause "Selector matching".
+
+The nested grammar source path MUST name a `.parg` source, never a compiled PARG JSON package. A reference whose path ends in `.json` is rejected with `grammar-source-json`. The compiler compiles the nested `.parg` source in-process through Parsanol's PARG compiler (PN 1, PN 2) and verifies its embedded source hash, exactly as it does for the primary grammar source. A compilation failure or source-hash mismatch yields `embedded-grammar`; a nested grammar that has no entry named by the declaration yields `unknown-embedded-entry`.
+
+The embedded language identifier is derived from the basename of the grammar path: a trailing `.parg.json` is removed, or else a trailing `.parg`, or else the file extension. The result MUST match `^[a-z][a-z0-9_]*$`; otherwise the compiler reports `invalid-embedded-language`. This identifier is the language identity used everywhere else: it is the compiled `embedded[].language`, the name under which the nested language packages are loaded, and the value placed in the `language` member of delegated tokens.
+
+=== Compile-time checks
+
+The following diagnostics are specific to embedded declarations; the host grammar selector diagnostics are shared with bindings (SML 2):
+
+[cols="1,1,3",options="header"]
+|===
+| Code | Severity | Condition
+| `invalid-depth` | error | `max_depth` is less than 1.
+| `grammar-source-json` | error | The embedded grammar path names a compiled JSON package.
+| `embedded-grammar` | error | The nested `.parg` source is missing, cannot be compiled through Parsanol, or its source hash does not verify.
+| `unknown-embedded-entry` | error | The nested grammar has no entry with the declared name.
+| `invalid-embedded-language` | error | The identifier derived from the grammar path does not match the language identifier pattern.
+| `unknown-rule`, `invalid-path`, `unknown-path` | error | The selector cannot be resolved against the host entry's captures.
+|===
+
+These checks are consistency checks between artifacts, not runtime decisions. The compiler MUST NOT read the nested `.smls` semantics package, the current working directory, or any runtime state to validate an embedded declaration. The only inputs are the host `.smls` source, the primary grammar source, the nested grammar sources named by declarations, and the vocabulary.
+
+=== Compiled form
+
+The compiled semantics package carries an `embedded` array (SML 2). Each element has exactly these members:
+
+[cols="1,1,3",options="header"]
+|===
+| Field | Type | Meaning
+| `selector` | non-empty string | The capture name or capture path that triggers delegation.
+| `selector_kind` | `rule` or `path` | The selector kind. The reference compiler always writes it; a consumer that receives an element without it derives `path` if the selector contains a dot, otherwise `rule`.
+| `language` | non-empty string | The embedded language identifier derived from the grammar path.
+| `entry` | non-empty string | The nested grammar entry used to tokenize the region.
+| `max_depth` | integer ≥ 1 | Delegation depth bound; the default 4 applies when the member is omitted.
+|===
+
+The array is sorted ascending by `selector`. The `language` member, not the grammar path, is the identity used for closure loading and token attribution: the path is a compile-time reference and is not present in the compiled package. Two declarations whose grammar paths derive the same language identifier denote the same embedded language; authors SHOULD avoid ambiguous or duplicate triggers.
+
+For the HTML language, the source declares:
+
+[source]
+----
+embed script_body with grammar "../javascript/javascript.parg" entry "main"
+embed style_body  with grammar "../css/css.parg" entry "main"
+----
+
+and the compiled package contains:
+
+[source,json]
+----
+"embedded": [
+  {"entry": "main", "language": "javascript", "max_depth": 4,
+   "selector": "script_body", "selector_kind": "rule"},
+  {"entry": "main", "language": "css", "max_depth": 4,
+   "selector": "style_body", "selector_kind": "rule"}
+]
+----
+
+A pattern/template language may declare several regions, for example one region delegated to HTML and another delegated to a scripting language; a Markdown language may declare one embedded region per known fenced-code language. All follow the same declaration and runtime rules.
+
+== Embedded closure resolution and loading
+
+=== Closure definition and determinism
+
+The embedded closure of a host language is the set of language identifiers reachable by following `embedded[].language` edges from the host's compiled semantics package, transitively, together with the grammar and semantics packages to which they resolve. The closure is computed from compiled packages only; it MUST NOT be inferred from file names, directory scans, registries, or heuristics. Because `embedded` arrays are sorted by selector and carry only language identifiers, the closure is a deterministic function of the compiled `semalume.semantics` packages.
+
+A loader MUST make the closure finite and MUST guard against cycles. It MUST track languages already visited and MUST NOT enqueue a language more than once. A cycle in the language graph (for example A declares B and B declares A) MUST terminate; it is not an error at load time, and the delegation stack guard of clause "Depth and cycle limits" prevents recursion at tokenization time. Loading a language MUST NOT fail merely because another declared embedded language cannot be resolved; the missing language is reported by delegation when it is needed.
+
+=== On-disk resolution
+
+The reference engine's `Lexicon::load_language_with_embedded` first loads the host language from its grammar and classification paths (verifying kind, schema version, checksum, and grammar pairing) and then resolves every declared embedded language from sibling language directories. For each embedded language identifier it considers candidate grammar packages in this order, relative to the directory of the classification package currently being processed:
+
+. `<dir>/<language>.parg.json`, a sibling file in the same directory; and
+. `<dir>/../<language>/<language>.parg.json`, the language directory convention used by the build layout.
+
+For a candidate grammar package, the corresponding semantics package is `<candidate directory>/<language>.smls.json`, that is, the file named for the language in the same directory as the grammar candidate. The candidate pair is loaded through the ordinary language loader: the grammar package is parsed (PN 2), its checksum and source hash are verified, the semantics package is loaded and checksum-verified, pairing is verified (`grammar.checksum` and `grammar.source_hash` must match the loaded grammar; the declared entry must exist), and the classification `language` must equal the requested identifier. On success the language joins the lexicon and is queued so that its own embedded declarations are resolved in turn. On failure the next candidate is tried. A language with no resolvable candidate is skipped; delegation then reports `embedded-language-missing` if it is actually selected at runtime.
+
+The build layout of SML 9 places a language's outputs under `<output>/languages/<id>/<id>.parg.json` and `<id>.smls.json`, so the second candidate resolves sibling languages correctly from the host's package directory. Loading MUST be deterministic: the order of candidate examination and the success condition SHALL depend only on artifact paths and artifact contents, never on directory iteration order or timestamps.
+
+=== Loading from in-memory payloads
+
+Runtimes that embed the engine also load languages and their embedded closure from JSON strings rather than from disk. The shared Rust entry point is `Lexicon::load_language_from_json(language_id, grammar_json, classification_json)`, which parses the classification envelope and the grammar package from text and performs the same checksum, kind, schema, pairing, and language checks as the file loader. The Ruby runtime exposes this through `Semalume::Runtime.new(grammar_json:, classification_json:, language:, entry:, embedded:)`, where `embedded` is an array of objects each carrying:
+
+[source,json]
+----
+{"language": "<language-id>", "grammar_json": "<string>", "classification_json": "<string>"}
+----
+
+The Python `Runtime` accepts the equivalent JSON array as the optional `embedded_json` constructor argument, and the TypeScript `Runtime` constructor accepts `embedded_json` as its fourth argument. In every surface the array entries are loaded through the same in-memory loader and the same verification rules; an invalid payload (malformed JSON, wrong kind, bad checksum, pairing mismatch, language mismatch) MUST cause a load error and MUST NOT be silently skipped. An empty embedded array or an absent argument means no embedded languages are loaded, and delegation for a declared embedded language will then report `embedded-language-missing`.
+
+An implementation of the closure helper reads the compiled `embedded` array of each language, appends each `language` identifier not yet seen, and recurses in array order (which is selector order). This yields a deterministic ordered list for supplying payloads: for each identifier, the payload supplies that language's grammar JSON and semantics JSON. Because the closure is determined by artifacts, two runtimes that start from the same package bytes MUST load the same set of embedded languages.
+
+== Runtime delegation and token attribution
+
+=== Selector matching
+
+After the host tokenizer has parsed the outer grammar and resolved a leaf's role and modifiers from bindings or defaults, it tests whether the leaf is an embedded region. For each leaf the runtime has a capture name (the last segment of its capture path) and a capture path (the dot-joined sequence of named ancestors). A compiled embedded declaration matches when:
+
+* its effective `selector_kind` is `rule` and `selector` equals the leaf's capture name; or
+* its effective `selector_kind` is `path` and `selector` equals the leaf's full capture path.
+
+If more than one declaration matches, the first in the compiled array (selector order) applies. The declaration's `language`, `entry`, and `max_depth` determine delegation. The embedded declaration itself assigns no role: the outer leaf's role is computed from the host's bindings and defaults before delegation. If delegation succeeds, the outer leaf token is replaced by the nested tokens; if it does not, the outer leaf is emitted with its resolved role and modifiers. Other leaves — the wrapper tags, delimiters, or fence markers recognized by the host grammar — are not selected and remain in the stream with host roles.
+
+=== Delegation algorithm
+
+For a matching embedded declaration the runtime MUST perform the following, in this order:
+
+. Let `next_depth` be the current depth plus one. If `next_depth` exceeds the declaration's `max_depth`, or if the embedded language identifier is already present on the active delegation stack, emit the warning diagnostic `embedded-depth-limit` at the leaf offset and do not enter; the outer leaf is emitted normally.
+. If the embedded language is not loaded in the lexicon, emit the warning diagnostic `embedded-language-missing` at the leaf offset and do not enter; the outer leaf is emitted normally.
+. Take the exact byte slice of the current region corresponding to the leaf (`token.offset − base_offset` to that plus `token.length`) and parse it with the embedded language's grammar entry by recursively invoking tokenization with the slice, an absolute base offset of the leaf's offset, depth `next_depth`, and the embedded language identifier pushed on the active stack. The stack is popped after the nested call returns.
+. If the nested tokenization succeeds, every returned token is stamped with `language` equal to the embedded language identifier, and any capture or path provenance from the nested grammar is cleared. The returned tokens replace the outer leaf token in the stream. Their roles, modifiers, offsets, and lengths come from the nested language.
+. If the nested tokenization returns an error (for example the configured entry is not present in the loaded nested grammar, or another typed tokenizer error), emit the warning diagnostic `embedded-parse-failed` at the leaf offset and emit the outer leaf token normally.
+
+Ordinary syntax failures inside the embedded language do not produce `embedded-parse-failed`: the nested tokenizer's recovery path handles them, producing its own `parse-failed` or `parse-recovery` diagnostics and `invalid`, `unparsed`, or recovered tokens, and still returns tokens that replace the outer leaf. The outer grammar's recovery behavior applies outside the region. In every case the surrounding host tokens are preserved: a failure inside a delegated region MUST NOT remove or alter tokens outside it.
+
+The nested tokenizer runs the full nested pipeline: it applies the nested language's bindings, defaults, and its own embedded declarations. Thus an embedded language may itself embed another language; this is ordinary recursion through the same algorithm, bounded by `max_depth` and the cycle stack.
+
+=== Depth and cycle limits
+
+Depth is counted from the host: the host is at depth 0, a region delegated from the host is entered at depth 1, a region delegated from that nested stream at depth 2, and so on. A declaration's `max_depth` bounds the depth its region may be entered at: entry is refused when `next_depth > max_depth`. With the default `max_depth` of 4, at most four nested delegations are entered along any path.
+
+The active delegation stack starts with the host language identifier. If a declaration names a language already on the stack, entering it would form a direct (self-embedding) or indirect cycle; the runtime MUST emit `embedded-depth-limit` and MUST NOT recurse. This guard applies even when depth remains below `max_depth`. Together the depth bound and the stack guard MUST guarantee termination for every input and every graph of declarations, including self-referential and cyclic declarations. Implementations MUST NOT rely on host stack exhaustion, timeouts, or maximum input size as a substitute for these limits.
+
+=== Offsets, boundaries, and coverage
+
+Offsets and lengths in the token stream are UTF-8 byte counts in the original unchanged document. A delegation parses a slice of the input but MUST report nested tokens in absolute coordinates: the nested leaves' offsets are shifted by the leaf's absolute offset (the base offset passed into the nested tokenization), and lengths remain byte lengths measured in the original input. Line and column values are computed against the original input with one-based line and column numbers; the stream model and protocol encodings (UTF-8, UTF-16, UTF-32) are specified by SML 6, SML 7, and SML 10.
+
+Embedded tokens MUST lie entirely within the delegating region: a nested span starts at or after the region's first byte and ends at or before its last byte. The nested tokenization covers the slice exactly — leaf tokens plus gap tokens under the nested defaults and recovery rules — so on successful delegation the replacement tokens cover the same bytes the outer leaf covered, with no gap and no overlap with surrounding tokens. Multi-byte UTF-8 characters MUST NOT be split: slicing and offset arithmetic occur on character boundaries produced by the grammar. Wrapper tokens outside the region remain outside it; a nested token MUST NOT extend over a delimiter, fence marker, or closing tag belonging to the host grammar.
+
+The final flat stream is ordered by byte offset and is non-overlapping. Ordering and overlap resolution (including the diagnostic for an overlap, if a nested stream ever produced one) follow the stream model: tokens are ordered by offset, length, and role, and total coverage is preserved. If an embedded region is empty (zero-length leaf), no token is produced for it by the length filter, and the remaining stream still covers the input exactly.
+
+=== Embedded token attribution and the `language` member
+
+A semantic token has the members `offset`, `length`, `line`, `column`, `role`, and `modifiers`, and MAY have the member `language`. Host-language tokens MUST NOT carry a `language` member: its absence denotes the host language. Embedded tokens MUST carry `language` equal to the embedded language identifier of the delegation that replaced the outer leaf. When delegation succeeds, the delegating level sets the member on every token it returns from the nested tokenizer; because delegation may nest, the reference engine's stamping makes the value visible in the flat host stream the identifier of the delegation that directly replaced the host capture (the outermost embedded region's language). Implementations MUST produce the same attribution as the canonical stream for cross-runtime parity (SML 13); they MUST NOT substitute an innermost-language rule or invent provenance not derivable from the artifacts.
+
+Roles and modifiers of embedded tokens are those assigned by the nested language's bindings, defaults, and recovery — the outer language's role for the leaf is not carried into the nested tokens. The embedded declaration therefore both replaces the outer token and removes the outer classification for that region; the wrapper syntax outside the region keeps its outer classification. A theme applied to the merged stream resolves roles through the one shared vocabulary (SML 5); where a theme wants language-specific treatment it may use the language metadata, but themes MUST remain predominantly role-driven and MUST NOT change which spans belong to which language (SML 3, SML 8).
+
+=== Diagnostics of embedded processing
+
+The following diagnostics are produced at runtime during delegation. They are `warning` severity: processing continues and the host stream remains valid.
+
+[cols="1,1,3",options="header"]
+|===
+| Code | Severity | Emitted when
+| `embedded-depth-limit` | warning | Delegation is refused because the next depth exceeds `max_depth` or the language is already on the active stack (cycle guard).
+| `embedded-language-missing` | warning | Delegation is refused because the embedded language is not loaded in the lexicon.
+| `embedded-parse-failed` | warning | The nested tokenization returned a typed error (for example an entry not present in the nested grammar); the outer leaf is retained.
+|===
+
+Diagnostics that arise inside the nested tokenizer keep their own codes and are reported against the full document: `parse-failed` (error) when the nested grammar fails, `parse-recovery` (warning) when recovery supplies a partial result, and `invalid-span` or `overlapping-token` when span normalization detects a problem. When a diagnostic carries an offset, its line and column are computed in the original document, and nested `parse-recovery` and `invalid-span` offsets are shifted by the base offset of the region. Diagnostic order and content MUST be deterministic for identical artifacts and input. A runtime MUST NOT drop a diagnostic because the region was nested, and MUST NOT abort tokenization of the document because an embedded region failed.
+
+== Representation in streams and protocols
+
+The semantic stream model is defined by SML 6 and the syntax stream and CST by SML 7; this clause states only the embedding-specific obligations. The model declarations and their serialization mappings are those of LutaML RS 3001, RS 3010, and — where XML is produced — the namespaces of RS 3006.
+
+=== Semantic stream
+
+In the canonical semantic token serialization (SML 6), every token object carries `offset`, `length`, `line`, `column`, `role`, and `modifiers`, and carries `language` only when the token is embedded. The reference serialization omits the `language` member entirely for host tokens rather than emitting a null or the host language name. The member is a string naming the embedded language. Consumers MUST treat the absence and the host language identifier as equivalent ways of denoting host provenance and MUST NOT require a host token to repeat the host language identifier. Embedded tokens remain ordinary tokens with respect to role and modifier vocabulary membership: their role and modifiers are vocabulary names (SML 5).
+
+=== Syntax stream and CST
+
+In the lossless concrete syntax tree of SML 7, a region whose outer leaf was delegated is represented by a node of kind `embedded` whose children are the nested token nodes in source order; wrapper leaves remain in their parent positions. The CST MUST preserve the exact source span of the region and of each nested token, so that reconstructing the input from the tree is byte-identical. The diagnostic records of SML 7 carry the codes and offsets defined here. Incremental recomputation (SML 7) may reuse nested results only when the region's boundaries and input bytes are unchanged; an edit that changes the extent of an embedded region invalidates the delegated region as a whole.
+
+=== Presentation and protocols
+
+The medium-neutral presentation model (SML 8) carries each span's role, modifiers, and language alongside its resolved style; every medium projection is a projection of that model and MUST NOT re-tokenize or re-attribute language. Editor semantic tokens and the SMP token queries (SML 10) expose the same semantic tokens, including the `language` member where present; an LSP semantic-token encoding that lacks a language field still carries the same token spans and types, and any experimental or augmented token surface that reports language metadata reports the same attribution. Protocol details — vocabulary version, position encoding, and capability negotiation — are those of SML 10.
+
+=== Conformance corpora
+
+A conformance corpus (`semalume.corpus`, SML 6, SML 13) records expected tokens as objects with `offset`, `length`, `line`, `column`, `role`, and `modifiers`, and an optional `language` for embedded tokens. Cases that exercise embedded languages are tagged `embedded` in the case `tags` array. A corpus for a language with embedded declarations MUST contain embedded-tagged cases that assert: outer wrapper tokens; inner token roles, modifiers, offsets, and `language` values; exact coverage of the input; and the diagnostics for depth-limited, missing, or failed delegation where applicable. Expected token roles and modifiers MUST exist in the vocabulary, and the corpus pins both `grammar_checksum` and `semantics_checksum`.
+
+== Conformance
+
+A conformance claim SHALL name its class or classes, the SML edition, and the artifact checksums it was tested against. The conformance classes of this document are:
+
+Declaration conformance:: A semantics source claims this class when its embedded declarations conform to the `embed` syntax, name only `.parg` nested grammar sources, declare valid entries, use a positive `max_depth` (default 4), derive a valid embedded language identifier, and use selectors that resolve to captures of the paired host grammar — with no `.json` grammar reference accepted.
+
+Loader conformance:: A loader conformance claim covers the embedded closure. A conforming loader SHALL resolve embedded languages only from compiled `embedded[].language` declarations; SHALL verify kind, schema version, checksum, source hash, pairing, and language identity for every grammar and semantics package it loads; SHALL make the closure finite with visited tracking; SHALL NOT fail the host load because a declared embedded language is unresolved; and SHALL load in-memory embedded payloads with the same verification as file-based loads and fail loudly on invalid payloads. It SHALL be deterministic for the same artifacts.
+
+Delegation conformance:: A runtime claims this class when its tokenization matches embedded declarations against leaf captures and paths in compiled selector order; treats an embedded declaration as replacing the outer leaf on success; clears nested path/capture provenance and stamps the `language` member as specified; leaves wrapper tokens and host tokens outside the region unchanged; applies the default `max_depth` of 4 when the member is absent; enforces both the depth bound and the active-stack cycle guard with the `embedded-depth-limit` diagnostic; emits `embedded-language-missing` and `embedded-parse-failed` with the specified fallback; preserves surrounding host tokens when a nested parse fails; and keeps nested token spans within the region and in absolute original-source coordinates with total coverage.
+
+Multilingual-stream conformance:: A stream claims this class when every embedded token carries a `language` value equal to the language of the delegation that replaced its host leaf; host tokens carry no `language`; roles and modifiers are vocabulary members; tokens are ordered, non-overlapping, and cover the input bytes exactly; and the semantic stream, syntax stream, CST, presentation, and protocol projections agree on token spans, roles, modifiers, and language attribution.
+
+Corpus conformance:: A corpus claims this class when it contains embedded-tagged cases covering the required scenarios (successful embedding, malformed inner content, missing embedded language, depth or cycle limit, multiple and adjacent regions, empty region, UTF-8 and CRLF input) and its expected tokens and diagnostics agree with the canonical streams of every conforming runtime.
+
+An implementation MUST NOT claim conformance with a requirement it violates; deviations from "SHOULD" requirements SHALL be documented. Cross-runtime canonical comparison and the corpus promotion protocol are defined by SML 13 and PN 7.
+
+== Examples
+
+=== HTML embedding JavaScript and CSS
+
+The HTML language declares two embedded regions. The host grammar emits a leaf whose capture is `script_body` for the text inside a `script` element and a leaf whose capture is `style_body` inside a `style` element. The opening and closing tags are separate leaves (tag-name captures) not selected by either declaration, so they keep `entity.name.tag` from HTML bindings. For `script_body`, the runtime finds the declaration `{selector: "script_body", selector_kind: "rule", language: "javascript", entry: "main", max_depth: 4}` and tokenizes the body with the JavaScript grammar `main` entry. The JavaScript tokens carry JavaScript roles (such as `keyword.control` and `string.quoted.double`) and `language: "javascript"`; they replace the single HTML leaf for the body. For `style_body` the same happens with `language: "css"`. The resulting stream is a multilingual stream in which HTML wrapper tokens have no `language` member and body tokens carry `javascript` or `css`.
+
+If the `javascript` package is not loaded (for example a consumer supplied only the host grammar and semantics JSON), the body leaf is not delegated: the runtime emits `embedded-language-missing` at the body offset and emits the outer leaf with its HTML binding or default role. The document still tokenizes and still covers every byte.
+
+=== Fenced code in Markdown
+
+A Markdown language may declare one embedded region per fenced-code language (`md_fence_json_body`, `md_fence_python_body`, and so on), each mapping to a sibling grammar such as `../json/json.parg` or `../python/python.parg`. The fence lines and info string are host tokens; the body leaf is delegated. A corpus case for a JSON fence records outer fence punctuation, a label token for the info string, and JSON tokens such as `punctuation`, `entity.name.label`, and `number.integer` tagged with `"language": "json"`. An adjacent Python fence yields tokens tagged `"language": "python"`. The flat stream interleaves host and embedded tokens in source order.
+
+=== Nested delegation and the depth limit
+
+Suppose a Markdown fence delegates to HTML, and the HTML grammar in turn declares `script_body` delegating to JavaScript. For a script inside a Markdown HTML fence, the host enters HTML at depth 1 and JavaScript at depth 2. The default `max_depth` of 4 permits both. If a language declares a region that embeds itself, the active-stack guard sees its own identifier on the stack at the first attempt: `embedded-depth-limit` is emitted, the region is not entered, and the outer leaf is emitted. A chain of declarations that would exceed `max_depth` is refused at the step where `next_depth` exceeds the bound, with the same diagnostic and the same fallback.
+
+=== Malformed inner content
+
+If a script body contains malformed JavaScript, the delegation still succeeds: the nested tokenizer reports `parse-failed` (or `parse-recovery` when partial recovery succeeds), classifies the uncovered bytes with the nested defaults (`invalid` with the `recovered` modifier, or `unparsed` when the parse succeeded but the region was not covered), and returns tokens. The HTML tokens around the script element are untouched. By contrast, if the embedded grammar's configured entry is absent from the loaded nested package, the nested call returns an error, the runtime emits `embedded-parse-failed` at the body offset, and the body leaf is emitted as an ordinary HTML token. In both cases bytes outside the body are unchanged and the stream still covers the whole input.
+
+=== Offset and language example
+
+Given a document whose second line is a JSON fence body starting at byte offset 8, the embedded tokens on that line report absolute offsets beginning at 8, line 2, and columns measured from the start of line 2 in the original document. A token `number.integer` at its second character has offset 9, length 1, line 2, column 2, `language: "json"`. The fence header token at offset 0 remains a host token with no `language` member. The sum of all token lengths equals the UTF-8 byte length of the document.

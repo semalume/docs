@@ -1,0 +1,280 @@
+= Semalume Authoring Specification 1: Designing Code-Language Grammars
+:doctype: standard
+:docnumber: SAS 1
+:edition: 1
+:revdate: 2026-12-16
+:copyright-year: 2026
+:language: en
+:status: draft
+
+== Purpose and scope
+
+This specification defines how to design a code-language grammar for Semalume.
+It is written for contributors who create or maintain language definitions,
+review grammar pull requests, or port existing syntax definitions into the
+Semalume grammar registry. The contract is deliberately layered: PARG defines
+how source text is recognized and structured, a Semalume classification source
+binds recognized components to semantic roles and modifiers, and a theme maps
+those roles to presentation. This document concerns the first layer and the
+boundaries between all three.
+
+A conforming language definition in `semalume/grammars` consists of:
+
+* a PARG grammar source named `<language>.parg`, which compiles to a compiled
+  PARG package `<language>.parg.json` in the build tree;
+* a Semalume semantics source named `<language>.smls` (root
+  `semalume_semantics "1.0" language <language> { ... }`), which compiles to a
+  compiled semantics package `<language>.smls.json` (kind `semalume.semantics`);
+* a language manifest recording identity, aliases, filenames, MIME types,
+  entry rules, provenance, license, and DSL source references + source hashes; and
+* a conformance corpus containing representative source files, expected token
+  streams or canonical checksums, recovery cases, and embedded-language cases.
+
+Source directories contain DSL sources only. Compiled JSON packages are build
+outputs written under `build/artifacts/languages/<language>/` by `semalume build`.
+
+The design goal is not simply to reproduce the color output of a legacy lexer.
+The goal is a total, deterministic, semantic representation of source text that
+can be rendered in any medium and executed identically by every Semalume runtime.
+
+== Separate syntax from meaning and presentation
+
+A grammar must describe syntax only. It must not contain color values, font
+weights, CSS classes, theme names, or medium-specific styling decisions. A
+grammar rule answers questions such as “what is a string literal?”, “where does
+an interpolation begin?”, and “which tokens belong to this heredoc?”. A
+Semalume classification source answers “what semantic role and modifiers does
+this recognized component carry?”. A theme answers “how should that role look in
+HTML, PDF, ANSI terminals, or an editor?”.
+
+This separation is not cosmetic. It allows the same grammar to serve syntax
+highlighting, semantic inspection, documentation services, diff tools, and
+future program-analysis consumers. It also prevents color-specific hacks from
+obscuring grammar structure. If a legacy lexer uses a state solely to assign a
+color that has no syntactic meaning, model it as a classification rule rather
+than inventing a fake grammar construct. If a state changes what can be
+recognized next, it belongs in the grammar.
+
+Every language definition is reviewed against three questions before merge:
+does the grammar recognize the language structure without relying on
+presentation choices; does the classification source assign meaningful roles;
+and does the theme remain independently replaceable?
+
+== Choose the right boundaries
+
+### Language identity and entry points
+
+Each language gets a stable lowercase identifier that matches its manifest.
+Common aliases and file patterns may be listed in metadata, but aliases must not
+create duplicate grammar sources. Where a language has multiple entry
+constructs, expose separate named entry rules instead of forcing callers to
+choose conventions. For example, a template language might expose `document`
+and `expression` entries; an HTML grammar might expose `fragment` alongside
+`document`. Entry selection is part of the artifact contract and must be tested.
+
+Do not collapse unrelated dialects into one grammar unless they share a real
+syntax core. When dialects differ substantially, define shared rules in an
+imported common module and give each dialect its own manifest and artifact.
+Conversely, do not create a separate grammar merely because two languages use
+different file extensions if their syntax and classification are identical.
+
+### Lexical units are named rules
+
+In edition-2 PARG, rule references that surface no capture are implicitly named
+by the compiler's named-tree behavior, and explicit captures use `as`. Design
+grammar rule names so the resulting tree is self-describing: `identifier`,
+`keyword`, `string_double`, `comment_line`, `tag_name`, `attribute_value`.
+Names used by classification bindings are part of the language's public
+contract. Renaming them is a breaking change and requires a manifest version
+update and classification migration.
+
+Capture names must be stable, meaningful, and free of presentation language.
+Avoid names such as `red_token` or `highlight_group`. Capture only what the
+classification layer needs. A broad `raw` capture that swallows a whole
+construct should be exceptional; otherwise it hides inner syntax from bindings
+and makes accurate token coverage harder.
+
+### Trivia is part of the grammar
+
+Highlighting needs trivia. Unlike parsers that discard whitespace and comments,
+Semalume token streams must cover every byte of input. Declare the grammar's
+trivia rules explicitly. Use PARG's `skip = trivia` mechanism only when the
+trivia is consistently discardable for parsing; when comments must be emitted,
+use captured trivia or classify trivia from the parse tree. The grammar must
+make it possible to distinguish at least:
+
+* whitespace and line breaks;
+* line comments;
+* block or nested comments;
+* compiler or preprocessor directives where the language has them; and
+* documentation comments where a language distinguishes them from ordinary
+  comments.
+
+If the parser consumes a comment without any span reaching the tree, the
+classification layer cannot highlight it. A grammar that drops comments is not
+complete for Semalume, even if it parses code successfully.
+
+== Design for total coverage
+
+The Semalume token stream contract requires that every byte of the input is
+accounted for by a token, trivia, or an explicit unparsed span. Grammar design
+must make that property achievable without guesswork.
+
+Prefer rules that consume source in small, well-named pieces. Avoid a single
+greedy catch-all alternative that swallows unknown text as a surrogate for
+proper rules unless that alternative is explicitly classified as unparsed or
+invalid. Use ordered choice carefully: PEG ordered choice is deterministic, so
+an earlier broad alternative can silently shadow a later specific one. Run the
+PARG lint and design tests around prefixes, keywords, and delimiter pairs to
+expose shadowing.
+
+Delimiters, escapes, and nesting need explicit handling. Strings with nested
+interpolation, comments that nest, heredocs with configurable terminators, and
+bracket pairs whose meaning changes in different states should be represented
+as grammar rules and, where necessary, recursive subgrammars. Do not rely on
+the classification layer to repair poorly bounded grammar rules; spans are a
+grammar responsibility.
+
+When a language permits malformed or partial constructs, the grammar should
+declare recovery or resync behavior where PARG supports it. Highlighting must
+degrade gracefully: an unfinished string should either extend to a documented
+recovery boundary or be marked as an unparsed span, not cause the entire code
+block to vanish. Recovery behavior is part of the authored language contract
+and must have corpus tests.
+
+== Use PARG features deliberately
+
+PARG offers named trees, explicit and implicit captures, ordered choice,
+repetition, lookahead and behind-guards, atomic rules, tables, imports, and
+grammar-level trivia handling. Use these features rather than embedding
+imperative code in grammar definitions.
+
+*Use grammar recursion instead of lexer state stacks.* A legacy lexer state
+that switches modes can often be expressed as a recursive rule that recognizes
+a bounded nested region. This is clearer, testable, and portable across all
+Semalume engines.
+
+*Use tables for finite keyword sets.* A table of keywords or operators is data,
+not a reason to generate hundreds of hand-written alternatives. Keep tables
+small, reviewable, and covered by tests.
+
+*Use lookaheads only when bounded and declarative.* Negative and positive
+lookahead can resolve lexical boundary questions such as identifier prefixes
+and heredoc terminators. Avoid expressions whose behavior depends on unbounded
+scanning or platform-specific regex semantics.
+
+*Keep grammars portable.* Do not use dynamic atoms or Ruby-only callbacks that
+cannot be compiled into a portable PARG artifact. If an upstream lexer needs
+runtime computation to choose a token type, express that computation as
+declarative rules, tables, explicit subgrammars, or a documented unsupported
+construct that the porting workflow reviews. A grammar that passes on one
+runtime and fails on another is not complete.
+
+*Import and compose instead of copying.* Shared string, comment, number, and
+identifier rules belong in a reusable common grammar where the syntax truly
+matches. Language-specific rules should stay close to the language definition.
+For embedded languages, use PARG imports or explicit delegation rather than
+duplicating another grammar's rules.
+
+== Context-sensitive constructs
+
+Most hard highlighting bugs live in context-sensitive constructs. Design each
+one explicitly.
+
+For interpolation and templates, define a distinct sublanguage with its own
+entry rule. The delimiter transitions between literal text and embedded
+expressions belong to the grammar. Test nested interpolation and escaped
+delimiters. Avoid treating everything between the first and last delimiter as
+one opaque string when the language allows structure inside.
+
+For heredocs, block strings, and multi-line literals, model the terminator and
+optional indentation behavior rather than matching a familiar delimiter
+pattern. Include unterminated cases and terminator-like text inside the body.
+
+For indentation-sensitive languages, encode the indent and dedent semantics in
+grammar constructs or the nearest declarative mechanism the PARG edition
+provides. Do not silently approximate indentation with a leading-whitespace
+regex that misclassifies mixed indentation or blank lines.
+
+For templating and markup languages, embedded CSS, JavaScript, or expression
+languages are separate language spans. Declare their delegation boundaries in
+the classification source and reuse paired grammars. The outer grammar must
+still provide exact byte spans for each embedded region.
+
+Guidelines, guards, and language-specific whitespace rules should remain
+visible in the grammar rather than being implemented through ad-hoc fallback
+highlighting. Reviewers should be able to point to the rule that makes a span
+valid.
+
+== Metadata and discoverability
+
+Each language manifest carries the metadata needed by selectors and registry
+pages: canonical identifier, display title, aliases, filename globs, MIME
+types, primary entry, secondary entries, and optional detection hints. Detection
+hints must be safe, cheap, and clearly deterministic; they should not read more
+of the input than necessary and must never become a substitute for explicit
+language selection.
+
+Record provenance for every grammar that is ported from another project. The
+manifest must name the upstream project, pinned revision or version, license,
+attribution requirements, and the human or agent who performed the port.
+Machine-validate provenance fields. A language without provenance cannot be
+built for release.
+
+Document every public rule with `##` doc comments where PARG supports them and
+include examples in in-file tests. The classification source is easier to
+review when rule names and their documented intent match. Keep the manifest,
+grammar, classification source, artifact checksums, and corpus in sync.
+
+== Review and definition of done
+
+A language grammar is ready for review when it compiles cleanly, passes lint
+without unexplained warnings, has tests for every public construct and every
+documented recovery path, and includes a conformance corpus. Reviewers check
+the following:
+
+* every byte of every corpus input is covered by a token, trivia, or explicit
+  unparsed span;
+* all language constructs in the manifest's scope are represented by named
+  rules;
+* no presentation data appears in the grammar;
+* no runtime-specific dynamic behavior is required;
+* ambiguities, prefixes, comments, strings, and delimiters have dedicated
+  tests;
+* embedded languages are delegated through declared grammar boundaries;
+* malformed input yields deterministic recovery spans; and
+* provenance, license, and artifact checksums are complete.
+
+When these conditions hold, the grammar is eligible to be paired with its
+classification source, built, and replayed through every Semalume runtime.
+
+== Common failure patterns
+
+Reviewers should recognize recurring failure patterns early, because they are
+expensive to repair after artifacts and goldens exist. The first is the
+"regex lexer in disguise" grammar: a near-verbatim copy of a legacy state
+machine whose states are expressed as broad ordered alternatives rather than
+named syntactic constructs. It may pass simple examples while hiding comments,
+nested strings, and boundaries from classification. Break such rules into
+small, named structures and test the boundaries directly.
+
+The second pattern is the "everything is one token" shortcut. A grammar that
+captures an entire block or expression as a single opaque string makes initial
+rendering easy but prevents semantic classification and embedded-language
+handling. Opaque captures are appropriate only for genuinely indivisible
+constructs or as an explicitly classified unparsed region. Prefer inner rules
+with stable names whenever the language has meaningful structure inside.
+
+The third pattern is "classification by guesswork". A grammar or class binding
+that infers declaration semantics, type roles, or variable kinds from token
+spelling creates false semantics that no theme can correct. Keep grammar and
+classification honest about what syntax proves. Leave name resolution and type
+analysis to an optional semantic layer.
+
+The fourth pattern is ignoring whitespace and comments because "the parser
+does not need them". Semalume needs their spans. Every trivia kind that matters
+for navigation, documentation, or highlighting must be represented in the tree
+and classified explicitly. The fifth pattern is unguarded recursion or
+unbounded lookahead that creates pathological performance on malformed input.
+Recovery, depth limits, and malformed-input tests belong in the initial design
+rather than a later hardening pass.

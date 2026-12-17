@@ -1,0 +1,257 @@
+= Semalume Authoring Specification 4: Porting Rouge Lexers to Semalume
+:doctype: standard
+:docnumber: SAS 4
+:edition: 1
+:revdate: 2026-12-16
+:copyright-year: 2026
+:language: en
+:status: draft
+
+== Objective
+
+The migration objective is to port every language definition in the pinned
+Rouge reference release into Semalume. No language may be dropped silently.
+Each Rouge lexer must receive a PARG grammar, a `.smls` semantics
+source, a language manifest, a compiled package pair (build outputs), a conformance corpus, and
+an honest status in the porting ledger. The installed reference used to seed
+the ledger in this workspace is Rouge 5.1.0: it exposes 234 lexer classes
+(186 RegexLexer subclasses, 11 TemplateLexer subclasses, and the remainder
+inheriting or extending other lexers) and 13 CSS theme classes. The target
+reference version must be pinned and recorded before work begins, and a fresh
+inventory must be generated from that pinned version.
+
+Rouge lexers are Ruby classes. RegexLexer subclasses describe a state machine
+of regex rules, transitions, mixins, and Ruby callbacks; TemplateLexer
+subclasses drive external template engines; other lexers inherit or compose
+existing definitions. Their output token taxonomy is useful as a comparison
+oracle, but it is not the Semalume semantic contract. Porting means preserving
+recognized structure and meaningful token boundaries while replacing
+imperative regex state machines with portable declarative grammar rules and
+semantic bindings.
+
+== Reference inventory and provenance
+
+Before porting, create a pinned reference workspace. Record the Rouge release
+version, source archive checksum or Git commit, license text, and the exact
+commands used to enumerate and run it. Do not modify or fork the upstream
+third-party repository. Read it as a reference and record provenance in the
+manifest and the private TODO ledger.
+
+Generate a fresh lexer ledger from the runtime API rather than hand-copying a
+list from documentation. A suitable enumeration calls the lexer registry,
+reads each lexer's tag, title, aliases, filenames, and MIME types, and notes
+its superclass. The resulting ledger records fields such as class name,
+superclass, tag, title, aliases, filename globs, MIME types, porting status,
+and notes. A parallel theme ledger lists each theme class and Rouge theme name.
+The ledger is a progress control, not a substitute for tests.
+
+Each language manifest must carry a provenance record: upstream project,
+reference version or commit, source file(s), license, attribution, the porting
+author, and any deviations. Rouge is MIT licensed and contains adapted lexers
+from Pygments with separate license notices; preserve both notices where
+applicable. A port that cannot establish provenance or license compatibility
+must remain pending with a clear review note rather than being marked ported.
+
+== Understand the legacy lexer before editing
+
+Start with a structured analysis of the original lexer. Record:
+
+* metadata: tag, title, aliases, filename patterns, MIME types, and any
+  `detect?` heuristics;
+* inheritance: whether the lexer inherits states or token rules from a parent
+  lexer, and which ones are overridden;
+* states and modes: every state name, its rules, transitions, pushes, pops,
+  and mixins;
+* regex constructs: anchors, lookarounds, backreferences, named captures,
+  character classes, interpolation, multiline flags, and constructs that depend
+  on Ruby regex semantics;
+* callbacks: Ruby blocks that compute a token type, mutate state, inspect match
+  groups, read instance variables, or rely on dynamic data;
+* token taxonomy: every Rouge token assigned by the lexer and whether it is
+  refined by constants, helpers, or callbacks; and
+* test material: available upstream specs or sample files that can become
+  input sources for golden vectors.
+
+Classify the lexer into a porting lane. Straight regex-state lexers with
+static rules are lane A: direct declarative translation followed by golden
+tests. Lexers with moderate dynamic behavior—dynamically generated rules based
+on delimiters, small lookup tables, or modest Ruby predicates—are lane B:
+manual grammar modeling with tables or explicit subgrammars. TemplateLexer
+subclasses and lexers whose behavior depends on another engine or on external
+token streams are lane C: manual design of a declarative equivalent or a
+documented blocked status requiring an owner decision. Lane labels are planning
+aids; every ported lexer must satisfy the same quality gates.
+
+== Translating lexer concepts into PARG and Semalume
+
+A lexer state is not automatically a grammar rule, but states often correspond
+to recursive regions. Model state transitions as grammar structure wherever
+possible: a region that switches into another syntax should become a named rule
+or imported subgrammar whose completion returns to the outer construct. Avoid
+creating an imperative state machine in a side table if grammar recursion and
+ordered alternatives express the same language clearly.
+
+Translate lexical patterns into PARG terminals, character classes, sequences,
+ordered alternatives, repetitions, lookahead, and behind-guards. Preserve the
+original meaning rather than copying regex strings literally. A Ruby regex may
+depend on backtracking or flags that do not map one-to-one to PEG ordered
+choice. Review ambiguous alternatives manually and add negative tests to catch
+ordering mistakes. Remember that PEG ordered choice is eager: place specific
+boundaries and negative lookaheads before broad catch-alls.
+
+Dynamic rules built in Ruby—for example, delimiter pairs inferred from one
+match—must become explicit grammar constructs, declarative tables, or a
+bounded family of rules. Ruby-only callbacks and predicates are not portable
+and are prohibited in grammar sources. If a callback chooses between a small
+fixed set of token types or states, encode that choice in grammar structure or
+in Semalume context bindings. If it requires arbitrary computation, redesign
+the construct or escalate the lexer as lane C with documented reasons. Never
+replace arbitrary computation with a silent approximation that changes
+highlighting without tests.
+
+Rouge's `detect?` hooks are not grammar rules. Translate them into optional
+deterministic detection hints in the manifest, such as shebang matching or
+short signature probes. Detection must stay cheap and unambiguous. The caller
+must always be able to choose the language explicitly, and detection ambiguity
+must resolve to no automatic guess or to a documented priority.
+
+Metadata fields translate into the manifest: tag to canonical language
+identifier, title to display name, aliases to aliases, filenames to globs, and
+MIME types to selectors. Preserve conflicting aliases as review failures rather
+than silently assigning ownership to whichever grammar loaded last.
+
+== Mapping Rouge tokens to Semalume roles
+
+Every Rouge token emitted by a lexer must map to a Semalume semantic role and
+modifier set through the shared token-mapping table. The mapping lives in the
+themes/classification contract, not as inline magic constants scattered across
+grammar files.
+
+A starting mapping includes:
+
+* `Keyword` and its descendants → `keyword` families, with `control`,
+  `declaration`, `namespace`, `constant`, `type`, or `reserved` refinements
+  where the syntax justifies them;
+* `Name::Function` and `Name::Function::Magic` → function/method roles with
+  declaration or call-site context modifiers;
+* `Name::Class`, `Name::Namespace`, `Name::Constant` → class/namespace/constant
+  roles as appropriate;
+* `Literal::String` descendants → string roles refined by quoting style,
+  heredoc, regex, symbol, escape, interpolation, and documentation;
+* `Literal::Number` descendants → numeric roles refined by integer, float, hex,
+  octal, binary, or other subtype where meaningful;
+* `Comment` descendants → comment roles refined by line/block/doc/preprocessor;
+* `Operator` and `Punctuation` → operator/punctuation roles; and
+* `Error` and unresolved regions → explicit invalid/unparsed roles or recovery
+  markers, never ordinary keyword/name roles.
+
+The mapping is semantic, not a blind copy of legacy names. A legacy lexer using
+`Name::VARIABLE` for every identifier should be reviewed so declarations,
+references, properties, parameters, and labels receive the best syntax-based
+roles available. Where syntax cannot decide, choose a conservative role and
+leave advanced resolution to a semantic overlay. Every exception to the global
+mapping must be documented in the language's classification source or manifest.
+
+== Extracting golden token vectors from Rouge
+
+Before changing behavior, capture reference vectors from the pinned Rouge
+lexer. Use editable, project-owned sample inputs plus upstream sample material
+whose license permits reuse. Run Rouge through a small introspection harness
+that records token type, value, byte offset, length, and line/column when
+available. Store the harness script and version stamp with the corpus
+provenance. Never rely on a single visual sample; include language-specific
+edge cases and malformed input.
+
+Convert Rouge token streams into the Semalume golden shape where practical.
+Because Rouge values are strings and its position data may be limited, compute
+spans from the emitted token values and assert that concatenated token values
+reconstruct the input. Mark differences caused by Semalume's stricter total
+coverage, semantic role mapping, or recovery model as intentional and record
+why. The final golden must be reviewed by a human or an agent following this
+specification, not generated and accepted automatically.
+
+== Porting work sequence and completion gate
+
+Work in batches so reviews stay meaningful: data and markup formats first,
+then scripting and dynamic languages, then systems and template languages, then
+the long tail of specialized lexers. Each lexer follows the same sequence:
+inventory → analyze → draft PARG grammar → compile/lint → write classification
+source → build corpus and goldens → build compiled packages → replay all runtimes →
+update ledger → review.
+
+A lexer is marked `ported` only when its manifest is complete, its grammar and
+classification pass lint and tests, its compiled package pair is built with checksums,
+all runtime corpus gates pass, recovery and embedded-language cases are covered
+where applicable, and provenance/license records are present. A lexer that is
+partially modeled must be marked `partial` with a per-construct gap list. A
+lexer that cannot be ported with current PARG semantics must be marked
+`blocked` with an owner-level explanation, not removed from the ledger. The
+release gate for “all Rouge languages ported” requires every row in the ledger
+to have a reviewed terminal status.
+
+== Handling specific legacy constructs
+
+Rouge lexers contain recurring constructs that need a consistent porting
+strategy. For string interpolation, identify the transition into and out of
+the embedded expression, preserve the literal string segments, and delegate
+the expression to an expression grammar where it is available. Do not match the
+whole string as one regex and attempt to repaint inner tokens later. For
+heredocs and quote-delimited blocks, model the opening form, terminator, and
+nesting rules explicitly; include tests with terminator-like text inside the
+body and unterminated input.
+
+For comments, distinguish line, block, nested block, and documentation forms
+when the language allows them. Some lexers use one state for comments with
+different semantics; split that state only where grammar structure supports
+it. For preprocessor directives, model the directive line and its continuation
+or nested constructs explicitly; avoid treating the whole directive as one
+comment unless the language truly does.
+
+For regular-expression literals, heredoc-style regex delimiters, and
+symbol or atom literals, preserve the distinction between the literal syntax
+and its embedded pattern or name. For keywords that are also identifiers, use
+grammar boundaries rather than a broad keyword regex followed by a generic
+identifier rule. For numeric literals, preserve suffix, radix, underscore, and
+separator variants that affect semantic classification; do not collapse all
+numbers into one pattern merely because legacy themes used one color.
+
+For inheritance, extract shared rules into PARG modules only when the behavior
+is genuinely common. A parent lexer in Rouge can be an implementation
+convenience, not a language-family contract. Copying an inherited state into
+each grammar can be safer than creating a brittle shared grammar abstraction,
+provided the copies remain small and tested. Prefer shared helper modules for
+truly stable lexical primitives such as common identifier forms, whitespace,
+or escaping rules.
+
+== Shared porting infrastructure
+
+The Rouge port needs shared tooling so 234 lexers do not become 234 bespoke
+investigations. Build a metadata extractor that enumerates lexer classes and
+their fields, a rule/state analyzer that reports states, transitions, mixins,
+callbacks, and regex features, and a reference harness that records Rouge
+token output for sample inputs. Store the analyzer reports next to the ledger
+or in private working notes, not as generated public documentation unless
+useful and licensed.
+
+Create templates for the language manifest, the PARG grammar skeleton, the
+`.smls` semantics skeleton, corpus metadata, and provenance records.
+Provide a validator that checks manifest completeness, paired artifact naming,
+checksum references, provenance fields, and pending/partial/blocked status
+notes. Automation may open draft pull requests and generate skeletons, but a
+human or agent must review every grammar's semantic boundaries and tests before
+marking it ported.
+
+Maintain a shared golden-vector normalizer that compares Rouge tokens and
+Semalume tokens in a common JSON shape, reports reconstructibility of the
+input, and lists intentional semantic differences. A central compatibility
+run over all ported languages gives early warning when a shared helper or
+runtime change shifts many goldens at once. Keep the compatibility report
+separate from the canonical Semalume conformance gate so legacy quirks do not
+override the new semantic contract.
+
+Finally, track blocked patterns as design feedback. If several lexers require
+the same missing PARG feature—such as a specific bounded lookaround, finite
+lexer mode composition, or a declarative table form—report that need against
+the Parsanol/PARG tooling with minimal reproductions and unblock batches
+together. Do not hide structural gaps behind per-language hacks, because every
+hack becomes a portability and maintenance cost across all runtimes.

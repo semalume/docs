@@ -1,0 +1,375 @@
+= SML 5: Semalume vocabulary, roles, and modifiers
+:docnumber: 5
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: Semalume vocabulary, roles, and modifiers
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the Semalume model-driven syntax highlighting platform. It defines the canonical vocabulary of semantic roles and modifiers: their data model, naming and hierarchy, parent links and role chains, modifier meaning, mapping to LSP semantic token types, validation rules for bindings, themes, and streams, and the versioning and extensibility policy that keeps the vocabulary shared across grammar, theme, and runtime repositories.
+
+== Introduction
+
+Semalume classifies source text with language-agnostic semantic roles. A grammar says where a construct begins and ends; a `.smls` semantics source says that a construct is, for example, a `keyword.control` or an `entity.name.function` (SML 2). Themes select appearance by role and modifier (SML 3), and runtimes resolve styles by walking the vocabulary hierarchy (SML 8). The vocabulary is the contract that lets all of these agree without knowing each other's implementation.
+
+The vocabulary is a small, versioned, machine-readable artifact. Version 1.0.0 contains 90 role definitions arranged in a parent hierarchy rooted at 11 root roles, and 11 modifier names. Roles are semantic and orthogonal to modifiers; neither encodes colour, font, weight, layout, a CSS class, or a theme identity. A role name is a stable public identifier and a modifier name is a stable additive refinement.
+
+This document specifies the vocabulary model, the syntax and hierarchy of role names, the meaning of the modifier set, the LSP type mapping recorded in the vocabulary, the validation obligations on semantics sources, themes, compiled packages, and conformance corpora, and the rules by which the vocabulary may change. It defines data and required behavior, not a theme resolution algorithm; style resolution is owned by SML 3 and SML 8.
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as described in RFC 2119 and RFC 8174.
+
+== Scope
+
+This document specifies:
+
+* the `semalume.vocabulary` artifact model: top-level fields, the role object, and the modifier object;
+* role naming, role families, root roles, parent links, and the `role_chain` resolution from root to leaf;
+* the 11 canonical modifiers and the meaning of the modifier set;
+* the `lsp_type` mapping from vocabulary roles to LSP semantic token types and its relation to an advertised semantic-token legend;
+* vocabulary validation obligations for semantics sources, compiled semantics packages, themes, token streams, and corpora;
+* the requirement that the vocabulary and its roles carry no appearance, and the by-reference boundary with theme and presentation specifications;
+* vocabulary versioning, stability, deprecation, and extensibility.
+
+This document does not define the `.smls` syntax or package envelope (SML 2); the `.slt` theme language, selector resolution order, or CSS class naming (SML 3); stream schemas (SML 6, SML 7); medium projections (SML 8); package distribution (SML 9); the LSP or SMP wire protocols (SML 10); embedded-language declarations (SML 11); conformance harnesses (SML 13); or release policy (SML 14). Where this document names a serialized model or mapping, the declaration and serialization mechanics are those of LutaML RS 3001, RS 3006, and RS 3010 and are not restated here.
+
+== Normative references
+
+* SML 1 — Semalume architecture, terminology, and model layers.
+* SML 2 — The Semalume semantics language (`.smls`) and `semalume.semantics` package.
+* SML 3 — The Semalume theme language (`.slt`) and `semalume.theme` package.
+* SML 6 — The Semalume semantic stream model and serialization.
+* SML 7 — The Semalume syntax stream, lossless CST, incremental model, and diagnostics.
+* SML 8 — The Semalume presentation model and media projections.
+* SML 9 — Semalume packages, manifests, build layout, and data distribution.
+* SML 10 — Semalume protocols: LSP 3.18/3.19 and the Semalume Model Protocol (SMP).
+* SML 11 — Semalume embedded languages and multilingual streams.
+* SML 13 — Semalume conformance, corpora, runtime parity, and benchmarking.
+* LutaML RS 3001 — LutaML Language.
+* LutaML RS 3006 — XML Namespaces.
+* LutaML RS 3010 — LML declarations.
+* RFC 2119 and RFC 8174 — Key words for use in RFCs to Indicate Requirement Levels.
+
+== Terms and definitions
+
+[cols="1,4",options="header"]
+|===
+| Term | Definition
+| vocabulary | The versioned `semalume.vocabulary` artifact: `version`, `description`, `roles`, and `modifiers`. In version 1.0.0 it contains 90 roles and 11 modifiers.
+| role | A semantic category in the vocabulary, identified by its `name`, with a `parent` link, an `lsp_type`, and a `description`.
+| role name | The stable textual identifier of a role, for example `entity.name.function`. Case-sensitive.
+| segment | One dot-separated part of a role name, for example `entity`, `name`, `function`.
+| root role | A role whose `parent` is null. Version 1.0.0 has 11 root roles.
+| parent link | The `parent` member of a role object naming another vocabulary role, or null for a root role. The parent relation is authoritative; it need not match the dotted prefix of the name.
+| role chain | The ordered sequence of a role's ancestors from root to the role itself, as returned by `role_chain`.
+| modifier | An additive semantic refinement from the vocabulary, for example `declaration`. Modifiers form an unordered set on a token.
+| modifier set | The set of modifier names attached to a token or selector. Order is not significant; compiled packages normalize it by sorting.
+| vocabulary version | The `version` string of the vocabulary artifact, a semantic version. Recorded by semantics packages and themes as `vocabulary_version`.
+| binding | A mapping from a grammar selector to a role and optional modifier set (SML 2).
+| theme selector | A theme's mapping from a role and optional modifier requirements to a style expression (SML 3).
+| lsp_type | A role attribute naming an LSP semantic token type, or null when the role has no dedicated LSP type.
+| semantic token type | A name in an LSP semantic-token legend's `tokenTypes` array, or equivalent type name in another protocol's semantic-token model (SML 10).
+| canonical role identifier | The role name string itself. It is the only vocabulary-defined identifier; medium-specific class identifiers are defined by SML 3 and SML 8.
+|===
+
+== The vocabulary model
+
+=== Artifact identity and top-level fields
+
+The canonical vocabulary artifact is `grammars/vocabulary/semalume-vocabulary.json`; the build copies it to the artifacts directory as `vocabulary.json` (SML 9). The artifact is a JSON object with the following members:
+
+[cols="1,1,3",options="header"]
+|===
+| Field | Type | Meaning
+| `kind` | const `semalume.vocabulary` | Artifact kind discriminator.
+| `schema_version` | const `1.0.0` | Schema version of the vocabulary model.
+| `version` | semantic version | Vocabulary version, `1.0.0` in the published artifact.
+| `description` | string | Human-readable statement of the vocabulary's purpose and scope.
+| `roles` | array of role objects | The complete role set; 90 entries in version 1.0.0.
+| `modifiers` | array of modifier objects | The complete modifier set; 11 entries in version 1.0.0.
+|===
+
+No other top-level member carries semantics. A conforming vocabulary artifact MUST have unique role names and unique modifier names, MUST resolve every non-null `parent` to an existing role name, MUST contain no cycle in the parent relation, MUST have no appearance fields anywhere, and MUST be versioned as specified in clause "Versioning, stability, and extensibility".
+
+[source,json]
+----
+{
+  "kind": "semalume.vocabulary",
+  "schema_version": "1.0.0",
+  "version": "1.0.0",
+  "description": "Canonical semantic role and modifier vocabulary for Semalume classification sources, themes, and runtimes.",
+  "roles": [
+    {"name": "text", "parent": null, "lsp_type": null,
+     "description": "Plain text with no stronger classification (default fallback)."},
+    {"name": "whitespace", "parent": "text", "lsp_type": null,
+     "description": "Whitespace and line breaks consumed as trivia."},
+    {"name": "entity.name.function", "parent": "entity.name", "lsp_type": "function",
+     "description": "Function name."}
+  ],
+  "modifiers": [
+    {"name": "declaration"}, {"name": "definition"}
+  ]
+}
+----
+
+The excerpt is illustrative; role and modifier counts above are those of the complete artifact.
+
+=== Role objects
+
+Every role object has the following members:
+
+[cols="1,1,3",options="header"]
+|===
+| Field | Type | Meaning
+| `name` | string, unique | The role name (clause "Role name syntax"). Required.
+| `parent` | string or null | The name of the immediate parent role, or null for a root role. Required; the value `null` is present explicitly for roots.
+| `lsp_type` | string or null | An LSP semantic token type name when the role corresponds directly to one, else null. Required; null means no dedicated mapping.
+| `description` | string | A short statement of the semantic category. Required.
+|===
+
+There is no member for colour, font, weight, layout, class name, theme, or priority. A role object containing presentation data is invalid.
+
+=== Modifier objects
+
+A modifier object has the following members:
+
+[cols="1,1,3",options="header"]
+|===
+| Field | Type | Meaning
+| `name` | string, unique | The modifier name. Required.
+| `description` | string | Optional explanation. Not present in vocabulary version 1.0.0, where each modifier object contains only `name`.
+|===
+
+Modifier objects in version 1.0.0 are therefore bare-name declarations. The semantic intent of each canonical modifier is defined in clause "Modifiers" and MUST be cited, not inferred from its spelling.
+
+== Role names and hierarchy
+
+=== Role name syntax
+
+A role name is a case-sensitive string of one or more non-empty segments separated by a full stop (`.`). In vocabulary version 1.0.0 every segment consists only of lowercase ASCII letters (`a`–`z`); the longest names have four segments. Implementations MUST NOT case-fold, trim, or otherwise normalize role names when comparing or storing them. Dotted naming is a naming convention and a convenient display form; it is not the definition of the hierarchy.
+
+=== Parent links are authoritative
+
+The hierarchy is defined solely by the `parent` member. A role's parent MUST be a role name present in the same vocabulary, or null. The parent relation MUST be acyclic. Consumers MUST resolve a role's ancestors by following `parent` links and MUST NOT derive ancestry by truncating dotted prefixes, because three version 1.0.0 roles have parents that are not textual prefixes of their names:
+
+[cols="1,2,3",options="header"]
+|===
+| Role | Parent | Consequence
+| `whitespace` | `text` | The chain is `text`, `whitespace`; truncating the name would yield only `whitespace`.
+| `string` | `literal` | The chain is `literal`, `string`; dotted prefix truncation would lose `literal`.
+| `number` | `literal` | The chain is `literal`, `number`; dotted prefix truncation would lose `literal`.
+|===
+
+All other parent links in version 1.0.0 are the immediate dotted ancestor (for example `entity.name.function` has parent `entity.name`), but the non-prefix links above mean that prefix truncation is not a valid implementation strategy.
+
+=== Roots and families
+
+Version 1.0.0 defines 11 root roles (`parent: null`) and 90 roles in total. The families rooted at each root role are:
+
+[cols="1,1,2,3",options="header"]
+|===
+| Root role | Roles in family | Intended semantic area | Representative members
+| `text` | 2 | Unclassified text and trivia | `text`, `whitespace`
+| `invalid` | 1 | Lexically or syntactically invalid source | `invalid`
+| `unparsed` | 1 | Source not covered by the grammar | `unparsed`
+| `other` | 1 | Content with no more specific role | `other`
+| `comment` | 8 | Commentary and directives | `comment.line`, `comment.block`, `comment.documentation`, `comment.hashbang`, `comment.preprocessor`, `comment.preprocessor.file`, `comment.special`
+| `keyword` | 9 | Keywords | `keyword.control`, `keyword.declaration`, `keyword.namespace`, `keyword.reserved`, `keyword.pseudo`, `keyword.type`, `keyword.constant`, `keyword.variable`
+| `operator` | 2 | Operator symbols and word operators | `operator`, `operator.word`
+| `punctuation` | 3 | Punctuation and delimiters | `punctuation`, `punctuation.indicator`, `punctuation.delimiter`
+| `literal` | 25 | Literal values (`string`, `number`, `literal.date`) | `literal`, `literal.date`, `string.quoted.double`, `number.integer`
+| `entity` | 23 | Named entities and identifiers | `entity.name.function`, `entity.name.class`, `entity.name.property`, `entity.name.variable`
+| `markup` | 15 | Markup, diff, and terminal text | `markup.heading`, `markup.emphasis`, `markup.inserted`, `markup.link`
+|===
+
+The depth distribution of the 90 roles is: 14 names with one segment (the 11 roots plus `whitespace`, `string`, and `number`), 49 with two segments, 21 with three segments, and 6 with four segments. Examples of the deepest roles include `entity.name.function.magic`, `entity.name.builtin.pseudo`, `entity.name.variable.global`, `entity.name.variable.instance`, `entity.name.variable.class`, and `entity.name.variable.magic`.
+
+=== Representative catalog
+
+The summary below is representative, not a replacement for the machine-readable artifact. It shows how the hierarchy separates semantic category from refinements:
+
+[cols="1,3",options="header"]
+|===
+| Family | Members and descriptions
+| comment | `comment.line` single-line comment; `comment.block` block or nested comment; `comment.documentation` documentation comment; `comment.hashbang` hashbang or shebang line; `comment.preprocessor` preprocessor directive; `comment.preprocessor.file` preprocessor file include; `comment.special` special comment form.
+| keyword | `keyword.control` control flow; `keyword.declaration` declaration keyword; `keyword.namespace` namespace or import keyword; `keyword.reserved` reserved word; `keyword.pseudo` pseudo-keyword; `keyword.type` built-in type keyword; `keyword.constant` constant keyword such as true or null; `keyword.variable` variable keyword such as self or this.
+| punctuation | `punctuation.indicator` punctuation that indicates a construct; `punctuation.delimiter` delimiter punctuation.
+| literal | `literal.date` date or time literal; `string` under `literal`, refined as `string.quoted` with `string.quoted.single`, `string.quoted.double`, `string.quoted.backtick`, and as `string.regexp`, `string.heredoc`, `string.symbol`, `string.char`, `string.escape`, `string.interpolation`, `string.affix`, `string.delimiter`, `string.documentation`, `string.other`; `number` under `literal`, refined as `number.integer`, `number.integer.long`, `number.float`, `number.hex`, `number.octal`, `number.binary`, `number.other`.
+| entity | Under `entity.name`: `entity.name.function`, `entity.name.function.magic`, `entity.name.class`, `entity.name.namespace`, `entity.name.type`, `entity.name.tag`, `entity.name.attribute`, `entity.name.label`, `entity.name.constant`, `entity.name.builtin`, `entity.name.builtin.pseudo`, `entity.name.decorator`, `entity.name.exception`, `entity.name.entity`, `entity.name.property`, `entity.name.variable` (with `.global`, `.instance`, `.class`, `.magic`), and `entity.name.other`.
+| markup | `markup.heading`, `markup.subheading`, `markup.emphasis`, `markup.emphasis.strong`, `markup.strong`, `markup.inserted`, `markup.deleted`, `markup.error`, `markup.output`, `markup.prompt`, `markup.linenumber`, `markup.traceback`, `markup.link`, `markup.list`.
+|===
+
+=== The role chain
+
+`role_chain(role)` resolves a role to its ordered ancestor sequence. Given a role name, an implementation MUST:
+
+. start the chain with the role name;
+. append its `parent` if that parent is a non-empty string, then repeat with the parent as the current name;
+. stop when the parent is null or empty; and
+. reverse the accumulated sequence so the result is ordered from root to leaf.
+
+The procedure MUST be guarded against malformed data: an implementation MUST stop after a bounded number of links (the reference implementations use a guard of 64) and MUST NOT loop forever on a cyclic or self-referential parent link. For a well-formed vocabulary the guard is never reached. The result includes both the root and the queried role.
+
+Examples from vocabulary 1.0.0:
+
+[cols="1,3",options="header"]
+|===
+| Role | `role_chain` result (root to leaf)
+| `entity.name.function` | `entity`, `entity.name`, `entity.name.function`
+| `string.quoted.double` | `literal`, `string`, `string.quoted`, `string.quoted.double`
+| `number.integer.long` | `literal`, `number`, `number.integer`, `number.integer.long`
+| `whitespace` | `text`, `whitespace`
+| `markup.emphasis.strong` | `markup`, `markup.emphasis`, `markup.emphasis.strong`
+|===
+
+A consumer that meets a role name absent from the vocabulary MAY use a dotted-prefix chain as a presentation-compatibility fallback (as the reference theme resolver does: it truncates the role at its last dot repeatedly). That fallback is defined by SML 3 and is not a substitute for vocabulary lookup: for a role present in the vocabulary, `role_chain` defined by the parent links MUST be used.
+
+=== Purpose of the hierarchy
+
+The hierarchy exists so that a theme can style at the level of precision it needs without enumerating every leaf role. A theme selector for `string` styles all strings; a selector for `string.quoted.double` overrides only double-quoted strings; a selector for `entity` reaches every entity role through the chain. Theme resolution walks the chain root to leaf and applies matching selectors in order (SML 3, SML 8). Classification selects the most specific role the syntax honestly supports (SML 2); it does not invent refinements the grammar cannot distinguish.
+
+The hierarchy is a semantic category relation, not a CSS inheritance mechanism. It does not require a theme to define every intermediate role, and an implementation MUST NOT infer appearance rules from the number of segments or from textual prefixes. The theme and presentation specifications own the resolution algorithm and its tie-breaking; this document supplies the parent relation the algorithm walks.
+
+== Modifiers
+
+=== The canonical modifier set
+
+Vocabulary version 1.0.0 defines 11 modifiers, in this order:
+
+[cols="1,3",options="header"]
+|===
+| Modifier | Semantic intent
+| `declaration` | The token is a declaration site: a name or construct introduced by a declarative form. Distinguishes the declaring occurrence from uses and from definitions when a language separates them.
+| `definition` | The token is a defining occurrence of a symbol or construct; used where the language distinguishes a definition from a declaration, or from a mere reference.
+| `readonly` | The construct or binding is read-only and cannot be assigned or modified after initialization.
+| `static` | The construct has static or class-level storage, or a static lifetime, as opposed to an instance or automatic one.
+| `deprecated` | The symbol or construct is marked deprecated in the source language.
+| `abstract` | The declaration is abstract or interface-only and has no concrete implementation in this scope.
+| `async` | The construct is an asynchronous function, call, or modifier as expressed syntactically by the language.
+| `modification` | The token is a modification or assignment target occurrence.
+| `documentation` | The token occurs in a documentation context or as a documentation construct.
+| `defaultLibrary` | The token names a built-in or default-library symbol rather than a user-defined one. The spelling has a capital `L` and is case-sensitive.
+| `recovered` | The token was produced by error recovery rather than by a successful grammar match.
+|===
+
+The modifier names are exact strings and MUST be compared case-sensitively; `defaultLibrary` is not `defaultlibrary` and `readonly` is not `read-only`. The order above is the canonical order used by the vocabulary artifact and by the reference semantic-token modifier legend; however, a token's modifier set is semantically unordered.
+
+=== Modifier semantics and usage
+
+Modifiers are additive. Applying a modifier never changes the role and never substitutes for one; a token carries exactly one role and a set of zero or more modifiers. There is no negation modifier: absence means the property is not asserted, not that the opposite is asserted. Two tokens with the same role and different modifier sets are still the same semantic category and resolve through the same role chain.
+
+Modifiers are assertions justified by syntax, not guesses. A semantics source MUST apply a modifier only when the grammar or a binding selector establishes the property syntactically (SML 2). For example, `declaration` belongs on a capture that the grammar identifies as a declaration name; it MUST NOT be scattered across all occurrences of a name when the grammar cannot distinguish declaration from use. Where the syntax cannot distinguish a property, the conforming choice is the unmodified role.
+
+The `recovered` modifier has a special origin. It is in the vocabulary so that recovery spans can be marked and themed, and it is normally produced by the runtime rather than declared in a binding: when parsing fails, the reference runtime appends `recovered` to the `defaults.modifiers` set used for invalid-role gaps. It MAY also appear explicitly in a binding or corpus token. Conformance corpora MUST accept it wherever the vocabulary lists it.
+
+In compiled semantics packages, a binding's `modifiers` array is de-duplicated and sorted ascending; the same normalization applies to the modifier set of a token in a semantic stream when it is serialized canonically (SML 2, SML 6). The vocabulary order shown above and the sorted order are different orders; neither is semantically significant for a set, but the sorted array is the wire form. A theme selector may require one or more modifiers; it matches a token when every required modifier is present in the token's set, and a selector requiring more modifiers is more specific than one requiring fewer (SML 3, SML 8). The vocabulary itself defines neither matching nor precedence.
+
+== LSP type mapping and the semantic-token legend
+
+=== The lsp_type attribute
+
+`lsp_type` records, for a role, an LSP semantic token type name when the role corresponds directly to one. It is null for roles that have no dedicated LSP type. In vocabulary version 1.0.0, the following 14 roles carry a non-null mapping:
+
+[cols="1,1",options="header"]
+|===
+| Role | `lsp_type`
+| `comment` | `comment`
+| `keyword` | `keyword`
+| `keyword.type` | `type`
+| `operator` | `operator`
+| `string` | `string`
+| `string.regexp` | `regexp`
+| `number` | `number`
+| `entity.name.function` | `function`
+| `entity.name.class` | `class`
+| `entity.name.namespace` | `namespace`
+| `entity.name.type` | `type`
+| `entity.name.decorator` | `decorator`
+| `entity.name.property` | `property`
+| `entity.name.variable` | `variable`
+|===
+
+All other roles have `lsp_type: null`. The mapping is a classification fact about the role, not appearance and not a theme directive.
+
+An implementation that projects a semantic role to an LSP semantic token type SHOULD use the role's `lsp_type` when it is non-null and SHOULD prefer the nearest ancestor with a non-null `lsp_type` for a null role, choosing a conservative type when no ancestor supplies one. It MUST NOT emit a token type name that it has not advertised in its negotiated legend; if the legend does not include a type named by `lsp_type`, it MUST choose an advertised conservative type instead. The precise projection, legend negotiation, and encoding are specified by SML 10. The reference engine advertises a 16-name token-type legend (`text`, `keyword`, `comment`, `string`, `number`, `operator`, `punctuation`, `entity`, `namespace`, `type`, `class`, `function`, `variable`, `property`, `invalid`, `unparsed`) and derives a legend type structurally from the role string when no explicit mapping is applied; the vocabulary attribute remains the authoritative mapping data.
+
+The modifier side of an LSP legend is exact: the `tokenModifiers` array is the 11 vocabulary modifier names in the canonical order given in clause "Modifiers". An implementation MUST include the vocabulary modifiers in the legend in that order if it advertises semantic-token modifiers, and it MUST NOT invent modifier names outside the vocabulary. Because the legend encodes a modifier's bit position, changing the order without changing the legend would corrupt clients; the canonical order is therefore a compatibility constraint on projections even though a token's modifier set is unordered.
+
+=== Presentation neutrality and class identifiers
+
+Roles and modifiers carry no appearance. A vocabulary artifact MUST NOT contain colour values, font families, font weights or styles, underline or other decoration flags, highlight colours, class names, class prefixes, theme names, or layout hints. A binding MUST NOT encode appearance either: values such as `red`, `highlight-yellow`, `bold`, or `css-class-17` are not roles and are rejected as unknown roles by vocabulary validation.
+
+The only identifier the vocabulary defines for a role is its name, and the only identifier it defines for a modifier is its name. Mapping those names to medium-specific class identifiers is presentation policy owned by SML 3 and SML 8. For orientation only, the current HTML backend derives a class from a theme-configured prefix plus the role name with dots replaced by hyphens, and a modifier class from the same prefix plus `mod-` plus the modifier name; that transformation MUST NOT be treated as part of the role name, MUST NOT be encoded in bindings, and MUST NOT be relied on by other media. A canonical role class, where a theme defines one, is defined by the theme specification by reference to these role and modifier names.
+
+== Vocabulary validation
+
+The vocabulary is the shared authority for role and modifier membership. Validation SHALL occur at each boundary where a role or modifier name enters a document, package, or stream.
+
+=== Semantics sources and packages
+
+A conforming semantics compiler validates every binding's `role` and every modifier name against the vocabulary and reports `unknown-role` or `unknown-modifier` for a name that is not present (SML 2). A compiled `semalume.semantics` package records `vocabulary_version`; a validator MUST reject a package whose `vocabulary_version` differs from the vocabulary it is validating against (code `vocabulary-version`) and MUST reject any binding role or modifier absent from that vocabulary. Package `defaults` roles and modifiers MUST also be vocabulary members. The manifest, corpus, and package validation tools repeat the membership check over compiled bindings and expected corpus tokens.
+
+=== Themes and compiled theme packages
+
+A `.slt` theme source declares `vocabulary_version` and its selectors name a role and optional modifiers. When a vocabulary is supplied to the theme compiler, the compiler MUST reject a selector whose role or modifier is not in the vocabulary; it records the declared `vocabulary_version` in the compiled `semalume.theme` package. A theme selector for a role outside the vocabulary can only be reached through a runtime fallback (dotted-chain matching) and SHOULD NOT be authored. Theme compilation and selector precedence are defined by SML 3; the vocabulary requirement is membership, not style resolution.
+
+=== Token streams and corpora
+
+A semantic token's `role` MUST be a vocabulary role and every name in its `modifiers` array MUST be a vocabulary modifier. A conformance corpus (`semalume.corpus`) pins expected tokens; validating a corpus MUST check that every expected token role and modifier exists in the vocabulary and that tokens cover the input bytes with no gaps or overlaps. A corpus referencing a role or modifier not in the vocabulary is invalid, regardless of whether a runtime could render it through a fallback. Runtime-produced tokens, including whitespace, unparsed, invalid, and recovered tokens, therefore always draw their role and modifier names from `defaults` values that are themselves vocabulary members.
+
+=== Vocabulary self-validation
+
+A conforming vocabulary validator checks that role names and modifier names are unique; that every non-null `parent` resolves to a role; that the parent relation contains no cycle; that root roles have `parent: null`; that `lsp_type` is null or a string; that every role and modifier object has the required members; and that no appearance or presentation member is present. It SHOULD also verify that every role name is well formed under clause "Role name syntax" and that the version string is a semantic version.
+
+== Versioning, stability, and extensibility
+
+=== Vocabulary versions
+
+The vocabulary `version` is a semantic version of the form `MAJOR.MINOR.PATCH`. The current published version is `1.0.0`, with 90 roles and 11 modifiers. A semantics package or theme records the exact vocabulary version it was validated against in `vocabulary_version`.
+
+Role and modifier names are public contracts. Removing or renaming a role or modifier, changing the meaning of an existing name, changing a `parent` link so that a role's ancestor chain changes, or removing or reassigning a non-null `lsp_type` is a breaking change and MUST increment the major version. Adding a new role (with a valid parent) or a new modifier, or adding an optional descriptive member to an existing object, is additive and MAY increment the minor version. Editorial corrections to `description` that do not change meaning MAY increment the patch version. Deprecated names MUST remain present and valid until a major-version removal. The owner of the vocabulary decides the version number and release timing (SML 14).
+
+An extension role or modifier MUST be added to the vocabulary artifact with a `parent` link (for modifiers, with a name), a description, and, where applicable, an `lsp_type`; no ad hoc role or modifier may appear only in a `.smls` source, theme, or corpus. New concepts SHOULD first be expressed by an existing role plus a modifier or by a refinement under an existing root; a new root role requires justification in the vocabulary's change record. Whether a new vocabulary version is released is a product decision, not an implementation inference.
+
+=== Checksum and versioning implications
+
+`vocabulary_version` participates in the checksummed payload of a `semalume.semantics` package and of a `semalume.theme` package. Consequently, moving a language or theme to a different vocabulary version changes its package checksum even if every binding and selector is textually unchanged; a package's checksum identifies the vocabulary version it was compiled for. A package whose recorded `vocabulary_version` does not match the vocabulary used by a loader or validator fails validation rather than being silently reinterpreted. Consumers SHOULD therefore upgrade and recompile semantics and theme packages together with the vocabulary version, and MUST NOT mix a package's vocabulary version with a different vocabulary's membership decisions.
+
+== Conformance
+
+A conformance claim SHALL name its class or classes, the vocabulary version, and the SML edition. An implementation MAY claim a subset. The conformance classes applicable to this document are:
+
+Vocabulary document conformance:: A vocabulary artifact claims this class when it conforms to the `semalume.vocabulary` model, has unique role and modifier names, resolves all parent links without cycles, carries required members and no appearance fields, and uses a semantic `version` string.
+
+Semantics binding conformance:: A semantics source or compiled package claims this class when every binding role and modifier is a member of the named vocabulary version, every default role and modifier is a member, and `vocabulary_version` names the vocabulary against which those checks were made. A conformance claim MUST NOT ignore an unknown role or modifier.
+
+Theme selector conformance:: A theme or theme package claims this class when every selector role and modifier is a vocabulary member and the package records the matching `vocabulary_version`. Theme resolution order is out of scope here and is claimed under SML 3.
+
+Stream and corpus conformance:: A token stream or corpus claims this class when every token role and modifier is a vocabulary member and every expected corpus token satisfies the corpus schema's role and modifier constraints. A corpus with an unknown role or modifier is invalid.
+
+Role-chain and projection conformance:: An implementation claims this class when `role_chain` follows `parent` links, returns the root-to-leaf chain including both endpoints, terminates on malformed input within a bounded guard, and does not derive hierarchy by dotted-prefix truncation for known roles. If it projects semantic tokens, it SHALL use the legend it advertises, SHALL encode modifier bits in the canonical order, and SHOULD consult `lsp_type` first.
+
+An implementation MUST NOT claim conformance with a requirement it violates; deviations from "SHOULD" requirements SHALL be documented. Cross-runtime stream equivalence and corpus procedures are defined in SML 13.
+
+== Examples
+
+=== Parent links versus dotted prefixes
+
+`string.quoted.double` has the chain `literal`, `string`, `string.quoted`, `string.quoted.double`; a prefix-only implementation would produce `string`, `string.quoted`, `string.quoted.double` and miss the `literal` selector a theme may define. `whitespace` has the chain `text`, `whitespace`; prefix truncation yields only `whitespace`. `number.integer.long` has the chain `literal`, `number`, `number.integer`, `number.integer.long`.
+
+=== Modifier usage in a binding
+
+A binding `path function_definition.name -> scope entity.name.function modifier declaration` assigns the role `entity.name.function` and the modifier set `["declaration"]`. A second binding `path call_expression.callee -> scope entity.name.function` assigns the same role with an empty set. A theme selector targeting `entity.name.function` reaches both; a selector requiring `declaration` reaches only the first. The role is identical, the modifier distinguishes them, and neither binding names a colour or class.
+
+=== A role with and without an LSP type
+
+`entity.name.function` carries `lsp_type: "function"`; `entity.name.function.magic` carries `lsp_type: null` and has parent `entity.name.function`. A projection that needs an LSP type for the magic-function role can use its ancestor's `function`; the vocabulary does not require every refinement to repeat the mapping. `string.regexp` carries `lsp_type: "regexp"`, while `string.quoted.double` carries null and inherits the conservative `string` type through its chain.
+
+=== Validation rejection
+
+A binding with `-> scope keyword.controll` is rejected by a conforming compiler with `unknown-role`; a binding with `modifier declarationn` is rejected with `unknown-modifier`. A compiled package that declares `vocabulary_version: "1.1.0"` and is validated against vocabulary 1.0.0 is rejected with `vocabulary-version`. A corpus token with role `red` is rejected even though a theme could theoretically select that string, because `red` is not a vocabulary role.

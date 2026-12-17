@@ -1,0 +1,269 @@
+= Semalume Authoring Specification 2: Writing Semalume Classification Sources
+:doctype: standard
+:docnumber: SAS 2
+:edition: 1
+:revdate: 2026-12-16
+:copyright-year: 2026
+:language: en
+:status: draft
+
+== Purpose and scope
+
+This specification defines how to write Semalume classification sources. A
+Semalume source file uses the `.smls` extension and binds the components of
+a compiled PARG grammar package to semantic roles and modifiers. It compiles
+to a compiled `.smls.json` package (kind `semalume.semantics`) paired with the
+grammar package. The
+compiled semantics are consumed by every Semalume runtime; presentation happens
+later in themes.
+
+The classification source is not a second grammar. It must not define regular
+expressions that re-tokenize source, invent new parse structure, or assign
+colors. It selects named rules, named capture paths, and contexts from the
+paired grammar tree, and declares what each recognized component means.
+
+== Source structure and naming
+
+A Semalume source has a header, one or more grammar imports, optional feature
+and test declarations, and a classification block. The canonical shape is:
+
+[source]
+----
+semalume_semantics "1.0" language ruby {
+  grammar "ruby.parg" entry "program"
+
+  rule keyword                  -> scope keyword.control
+  path class_definition.name    -> scope entity.name.class modifier declaration
+  path method_definition.name   -> scope entity.name.function modifier declaration
+  path string.literal           -> scope string.quoted
+  rule comment_line             -> scope comment.line
+  rule comment_block            -> scope comment.block
+}
+----
+
+The header declares the Semalume language version and the language identifier.
+The `grammar` declaration names the paired PARG source (`.parg`) and the entry
+rule. Compiled JSON (`.parg.json`) is accepted only as an optional runtime
+input, never authored as source. Build tooling compiles the PARG source
+in-process, verifies its checksum, and records the grammar source hash in the
+compiled semantics package. A semantics package that cannot prove which grammar
+it belongs to is invalid and must fail to load.
+
+Keep file names, identifiers, and module layout aligned with the registry:
+`<language>.parg` and `<language>.smls` live together and build together. Do not hide a language's classification rules inside a runtime's
+source code or a theme. A language with multiple entries declares the
+classification for each entry or explicitly states which entries are
+unclassified.
+
+== Bindings, paths, and captures
+
+Bindings are declared with `rule` or `path` forms. A `rule` binding targets a
+named grammar rule or capture name directly. A `path` binding descends through
+named structure, such as `expression.binary.left` or `list.item`. The compiler
+must validate every path against the capture schema derived from the paired
+grammar. A path that cannot be produced by the grammar is a compile error, not
+a warning that disappears at runtime.
+
+Path bindings should be as specific as necessary and no more. Prefer binding
+`function_definition.name` over binding a broad `identifier` rule and hoping
+context is clear. When multiple syntactic positions share a structural name,
+use context selectors, ancestry conditions, or more specific paths to
+distinguish them. Conversely, avoid giant path inventories when one rule name
+expresses the concept consistently.
+
+Capture paths in arrays and optional constructs must respect cardinality. A
+binding against a repeated capture produces a collection of token
+classifications, not a single classification applied to an arbitrary element.
+Optional captures that do not fire produce no classification; they must not
+shift roles onto unrelated sibling nodes.
+
+Bindings may collapse adjacent grammar captures into one semantic token when the
+semantic concept is indivisible—for example, a quoted string including its
+delimiters—but the compiled token stream must still preserve exact spans and
+the original grammar nodes needed for nesting. Do not create spans that cross
+unrelated source constructs.
+
+== Semantic roles
+
+Roles are language-agnostic semantic names, not lexer token names. Use a
+canonical vocabulary shared by the theme registry and every runtime. The base
+vocabulary should align with LSP semantic token types where they fit:
+`namespace`, `type`, `class`, `enum`, `interface`, `struct`, `typeParameter`,
+`parameter`, `variable`, `property`, `enumMember`, `event`, `function`,
+`method`, `macro`, `keyword`, `modifier`, `comment`, `string`, `number`,
+`regexp`, `operator`, `decorator`, and related names. A dotted or hierarchical
+scope path may refine these names where the theme system supports it, such as
+`keyword.control`, `entity.name.function`, or `string.quoted`.
+
+Add markup and documentation roles in a namespaced extension for constructs
+outside general-purpose programming languages: tags, attributes, attribute
+values, headings, links, list markers, entities, and embedded-language
+boundaries. Extension roles must have definitions in the vocabulary artifact,
+not ad-hoc names used by one language.
+
+Roles must never encode appearance. Do not write `red`, `highlight-yellow`,
+`bold`, `css-class-17`, or a theme name into a binding. Modifiers describe
+semantic properties identifiable from syntax, such as `declaration`,
+`definition`, `readonly`, `static`, `deprecated`, `abstract`, `async`,
+`modification`, `documentation`, `defaultLibrary`, or extension modifiers
+defined by the vocabulary. Modifiers are additive and must be stable across
+themes.
+
+When the syntax cannot distinguish a true semantic property—for example, a
+local variable from a field without name resolution—do not guess with a
+heuristic binding. Use the syntax-supported role and leave richer resolution to
+a later semantic overlay. A wrong semantic claim is worse than a conservative
+one.
+
+== Defaults, precedence, and context
+
+Every classification source must define a deterministic fallback. The fallback
+may come from the implementation's built-in default or from an explicit
+`default` declaration in the source, but it must be documented and tested. A
+token with no matching binding must receive a defined plain-text role or a
+diagnostic in strict validation mode; it must never inherit an unrelated role
+because of hash iteration order.
+
+When multiple bindings match the same span, specify precedence explicitly.
+Prefer specificity over wildcard ordering. Document the resolution order:
+exact rule/path bindings before broader ancestors; context-qualified bindings
+before unconditional ones; explicit overrides after general defaults. Avoid
+relying on declaration order across compilation boundaries because a
+classification compiler in a different runtime must produce the same result.
+
+Context selectors allow a language to treat the same grammar rule differently
+in different positions. A name rule may be a function name in a call, a class
+name in a type position, or a label in a declaration. Use context selectors to
+express these distinctions without duplicating grammar structure. Each context
+selector must be backed by a test that proves both the matching and non-matching
+cases. Context rules must not depend on external state or host-language
+callbacks.
+
+== Comments, strings, recovery, and total coverage
+
+Comments and trivia need first-class roles. Map line, block, nested, doc, and
+preprocessor comments according to what the grammar exposes. Do not collapse
+all comments into one role if the language distinguishes documentation or
+important directives; use roles and modifiers that the theme vocabulary can
+style selectively.
+
+For strings, bind the whole literal carefully. Quoted strings, escape
+sequences, interpolation delimiters, heredocs, and regex literals may need
+separate roles or modifiers. Interpolation is a nested language boundary;
+declare it using the embedded-language mechanism rather than painting over the
+string role with regular expressions. If an embedded grammar is not available,
+the outer string role remains well-defined and the unresolved interpolation
+must be explicit in diagnostics or corpus notes.
+
+Recovery spans are classified with dedicated roles such as `invalid` or
+`unparsed` and may carry a `recovered` modifier. These roles must be themeable
+and distinguishable from ordinary comments or errors in source code. The
+classification layer should not hide recovery: a malformed snippet must still
+show which text was understood and which text was not. Test every documented
+recovery path in both valid and invalid inputs.
+
+== Embedded languages
+
+Embedded-language declarations bind a recognized grammar construct to another
+grammar artifact and entry. A syntax string inside an HTML attribute, a shell
+fragment inside a heredoc, or a JavaScript block inside HTML should be parsed by
+the nested language's grammar and classification source. The declaration must
+state the trigger construct, the nested grammar identity, the nested entry, and
+any scope boundary. The runtime maps nested spans back to the original source
+coordinates.
+
+Design embedded declarations narrowly. Do not attach an embedded grammar to a
+rule that matches nearly all text. Guard against cycles and unbounded nesting;
+an embedded declaration that can invoke itself must have an explicit depth
+policy or be rejected by validation. Tests should include successfully parsed
+embedded code, malformed embedded code, empty embedded content, and nested
+composition.
+
+== In-file tests and review checklist
+
+Classification sources may carry in-file tests describing inputs, expected
+roles, modifiers, spans, and recovery markers. They should also be covered by
+the registry corpus. Before submitting a classification source, verify:
+
+* the paired grammar artifact loads and its checksum matches;
+* every rule and path binding resolves against the grammar schema;
+* every role and modifier exists in the shared vocabulary or an approved
+  extension namespace;
+* precedence, fallback, and context rules are explicitly tested;
+* no presentation or color values appear anywhere in the source;
+* malformed input produces deterministic recovery tokens;
+* embedded-language declarations have paired artifacts and cycle tests; and
+* the compiled `.smls.json` package is byte-identical across compilers
+  and runs.
+
+A classification source that passes these checks is the language's semantic
+contract. Runtime differences, theme differences, and compiler differences must
+be resolved in their own repositories rather than papered over by ambiguous
+bindings.
+
+== Mapping legacy lexer taxonomies
+
+Porting from Rouge or another legacy tokenizer requires a deliberate mapping
+from legacy token names to Semalume roles and modifiers. The mapping is a
+shared artifact, not a pile of per-language decisions. Start by collecting the
+complete set of legacy token types used by the upstream lexers and themes.
+Group them by semantic intent and assign each to the canonical role hierarchy.
+Where a legacy token combines semantic category and subtype—for example, a
+keyword constant or a function name—split the category into the role and the
+refinement into a modifier or dotted role path according to the shared
+vocabulary.
+
+Legacy tokenizers often emit coarse categories because their consumers only
+need colors. Do not reproduce that coarseness in Semalume when the grammar
+already distinguishes constructs. A `Name` token used for identifiers,
+properties, parameters, and definitions should be classified into the specific
+syntax-supported role at each capture path. Conversely, do not overclaim
+semantics the grammar cannot prove. The correct mapping is the most specific
+honest role that the syntax supports.
+
+Record mappings that are approximate as aliases or documented exceptions.
+Examples include legacy pseudo-tokens, preprocessor categories that differ
+across languages, or markup tokens with no exact programming-language
+equivalent. Each exception must name the upstream token, the chosen role and
+modifiers, the rationale, and an example input. Reviewers should be able to
+audit the compatibility table and regenerate the legacy-style view from it.
+The canonical role stream remains independent of legacy names so that future
+themes and languages do not inherit Rouge's taxonomy.
+
+In-file tests for classification should include legacy-derived inputs and
+expected semantic roles, not merely a check that some color was assigned. A
+test that only asserts "the output matches the old HTML class names" freezes
+the old model and misses semantic regressions. Compare semantic streams first,
+then verify optional compatibility renderers separately.
+
+== Diagnostics and validation behavior
+
+Classification authoring is a compile-time discipline. The compiler must
+report exact source locations for malformed syntax, unresolved imports,
+unknown grammar entries and rules, invalid capture paths, invalid cardinalities,
+unknown roles, unknown modifiers, and conflicting or unreachable rules. A
+binding path error should identify the full path and the first segment that
+cannot be resolved by the grammar schema. A vocabulary error should suggest a
+valid alias only when the suggestion is unambiguous.
+
+Strict validation should be available in CI and editor tooling. Strict mode
+fails on unbound or ambiguous paths, duplicate bindings with equal specificity,
+roles outside the vocabulary, and theme-incompatible role names. Non-strict
+mode may permit forward-compatible extension namespaces with a warning, but it
+must never silently discard a binding. Diagnostics are part of the artifact
+review process and should point to the line and column in the `.smls`
+source.
+
+The compiled artifact should retain enough metadata for tooling to map
+generated token classifications back to source rules and bindings. Debug APIs
+can emit a decision trace for a span: which rule matched, which path binding
+applied, which context matched, and which fallback was used. Traces are
+diagnostic aids, not part of the runtime hot path, but they make porting
+disagreements between runtimes far easier to resolve. Test that trace output is
+deterministic and contains no host-language-specific object identities.
+
+Finally, treat classification changes like public API changes. Renaming a role,
+tightening a path, or changing context precedence can alter every theme and
+downstream consumer. Include a semantic diff in review, update the manifest
+version according to the change policy, and regenerate conformance fixtures.
+Document migration guidance when a role rename or modifier change is breaking.

@@ -1,0 +1,269 @@
+= SML 1: Semalume architecture, terminology, and model layers
+:docnumber: 1
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: Semalume architecture, terminology, and model layers
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the Semalume model-driven syntax highlighting platform. It establishes the five concerns Semalume separates, the layer contract, the source-to-package principle, normative terminology, and the conformance classes used by the series. It cites, and does not restate, the Parsanol specifications for PARG grammar sources and artifacts and the LutaML specifications for model declarations and serialization.
+
+== Introduction
+
+Semalume is a model-driven syntax highlighting platform. It separates five concerns — grammar recognition, semantic classification, theme and appearance, formatting and layout, and medium-specific presentation — and expresses each as a declarative, versioned, serializable model composed along an explicit pipeline. A language is described by a grammar and a semantics source; a vocabulary names the categories they share; a theme maps those categories to appearance; a formatting source describes layout; and presentation backends project one medium-neutral result into HTML, a terminal, print, PDF, or an office document.
+
+The architecture rests on one rule: appearance is resolved last. Grammar recognition answers only what syntax structures exist; classification answers only what they mean; the theme answers only how a role and its modifiers look; each backend answers only how a medium expresses that look. No layer may encode another layer's decisions. A theme change therefore leaves token streams untouched, a grammar change leaves themes untouched, and an authored document carries neither.
+
+== Scope
+
+This document specifies Semalume architecture: the five concerns and layer contract, terminology, sources and compiled packages, naming and extensions, the pipeline, determinism and checksums, and conformance classes.
+
+This document does not specify PARG grammar syntax or artifact format (Parsanol Specification PN 1, PARG — The Parsanol grammar language; Parsanol Specification PN 2, The PARG artifact format); the DSL syntax and package shapes of `.smls`, `.slt`, and `.smlf` (SML 2, SML 3, SML 4); vocabulary entries (SML 5); stream models (SML 6, SML 7); projections (SML 8); packaging (SML 9); protocols (SML 10); embedded languages (SML 11); Metanorma integration (SML 12); conformance harnesses (SML 13); or provenance and release policy (SML 14).
+
+Model declaration and JSON/XML serialization mechanics are defined by the LutaML specifications — RS 3001 (LutaML Language), RS 3006 (XML Namespaces), and RS 3010 (LML declarations). Semalume specifications define Semalume-specific semantics, invariants, constraints, and examples only and do not restate LutaML serialization rules.
+
+== Normative references
+
+Parsanol specifications::
+
+* PN 1 — PARG — The Parsanol grammar language
+* PN 2 — The PARG artifact format
+* PN 5 — PARG testing and rule documentation
+* PN 6 — Capture schema format
+* PN 7 — Conformance protocol: corpora, promotion, and the pending ledger
+
+LutaML specifications::
+
+* RS 3001 — LutaML Language
+* RS 3006 — XML Namespaces
+* RS 3010 — LML declarations
+
+Semalume specifications::
+
+* SML 2 — The Semalume semantics language (`.smls`) and `semalume.semantics` package
+* SML 3 — The Semalume theme language (`.slt`) and `semalume.theme` package
+* SML 4 — The Semalume formatting language (`.smlf`) and `semalume.formatting` package
+* SML 5 — Semalume vocabulary, roles, and modifiers
+* SML 6 — The Semalume semantic stream model and serialization
+* SML 7 — The Semalume syntax stream, lossless CST, incremental model, and diagnostics
+* SML 8 — The Semalume presentation model and media projections
+* SML 9 — Semalume packages, manifests, build layout, and data distribution
+* SML 10 — Semalume protocols: LSP 3.18/3.19 and the Semalume Model Protocol (SMP)
+* SML 11 — Semalume embedded languages and multilingual streams
+* SML 12 — Semalume Metanorma integration profile
+* SML 13 — Semalume conformance, corpora, runtime parity, and benchmarking
+* SML 14 — Semalume provenance, licensing, and release policy
+
+Other references::
+
+* RFC 2119 and RFC 8174 — Key words for use in RFCs to Indicate Requirement Levels
+* JSON Schema 2020-12
+* Unicode Standard (UTF-8, UTF-16, UTF-32)
+
+== Terms and definitions
+
+Terms defined here carry the same meaning in every Semalume specification.
+
+[cols="1,4",options="header"]
+|===
+| Term | Definition
+| grammar | A `.parg` source and `.parg.json` package defining syntax: entries, rules, captures, paths (PN 1, PN 2). No roles or appearance.
+| semantics/classification | A `.smls` source and `semalume.semantics` package binding captures and paths to vocabulary roles and modifiers; classification is its evaluation over a parse tree. Never appearance.
+| role | A canonical, language-agnostic category from the vocabulary (e.g. `keyword.control`); roles form a parent hierarchy, one name and at most one parent.
+| modifier | A canonical orthogonal refinement from the vocabulary (e.g. `declaration`, `readonly`); additive, treated as a set.
+| vocabulary | The versioned roles, parent hierarchy, modifiers, and LSP type mapping (`semalume.vocabulary`); the contract between semantics and themes.
+| theme | A `.slt` source and `semalume.theme` package mapping role and modifier combinations to medium-neutral style expressions, with palette, selectors, fallback, named styles, media settings, provenance.
+| derived theme | A theme starting `extends "<base-theme>"` overriding named styles, selectors, modifiers, or media settings; compiled to a resolved `semalume.theme` package recording `extends`. The form of flavor appearance.
+| formatting | A `.smlf` source and `semalume.formatting` package describing layout: indent width, line width, endings, pairs, spacing, on-type triggers; operates on the CST, appearance-independent.
+| syntax stream | The lossless CST from a PARG parse: kinds, fields, paths, spans, trivia, recovery, stable content IDs; reconstructs the source byte for byte.
+| semantic stream | Ordered semantic tokens derived from classification: offset, byte length, line, column, role, modifiers, optional language; covers every source byte once.
+| presentation expression | The medium-neutral `semalume.presentation` model: spans with offset, length, text, role, modifiers, language, resolved style expression.
+| package | A compiled, checksummed JSON artifact produced deterministically from DSL sources; a build output, never authored.
+| manifest | The language identity record (`semalume.language`): id, title, aliases, filenames, MIME types, entries, artifact references with hashes, vocabulary version, capabilities, provenance, license.
+| corpus | A `semalume.corpus` record pairing inputs with expected canonical token streams and pinning grammar and semantics checksums.
+| backend | A projection to a medium: HTML and CSS, ANSI, LaTeX, PDF 1.4, DOCX (OOXML WordprocessingML), or editor semantic tokens.
+| flavor | A pipeline configuration selecting a base or derived theme (and optional formatting model) without changing grammars or semantics.
+|===
+
+== Architecture
+
+=== The five concerns
+
+Semalume recognizes five concerns: grammar recognition (PARG; PN 1, PN 2) answers what syntax structures exist; semantic classification (`.smls` to `semalume.semantics`) answers what they mean, binding captures and paths to vocabulary roles and modifiers; theme and appearance (`.slt` to `semalume.theme`) maps role and modifiers to medium-neutral style expressions; formatting and layout (`.smlf` to `semalume.formatting`) describes indentation, spacing, and line breaking independent of appearance; medium-specific presentation projects one presentation expression into HTML+CSS, ANSI, LaTeX, PDF 1.4, DOCX, or editor tokens.
+
+=== The layer contract
+
+The layer contract is normative. Each layer SHALL own only its concern and SHALL NOT encode another layer's decisions.
+
+[cols="1,4",options="header"]
+|===
+| Layer | Normative contract
+| Grammar | Answers syntax structures only (entries, rules, captures, paths, spans, trivia; PN 1, PN 2). SHALL NOT assign roles, modifiers, colors, fonts, classes, or appearance. A grammar change SHALL NOT require a theme change.
+| Semantics | Binds captures and paths to vocabulary roles and modifiers only (SML 2). SHALL NOT assign appearance, CSS classes, HTML, or medium values. A semantics change SHALL NOT require a theme change.
+| Vocabulary | Closed role parent hierarchy and modifier set (SML 5). A role or modifier absent from the declared vocabulary version SHALL be an error.
+| Theme | Maps role and modifiers to a medium-neutral style expression over the full text property set (SML 3, SML 8). SHALL NOT reference grammar rules, capture names, languages, spans, or backend markup. Resolution SHALL NOT change roles or modifiers and follows the precedence: fallback; root-to-leaf parent-role chain with modifier-specific selectors winning; named styles before inline properties; derived overrides over the base. A fallback style SHALL be defined.
+| Formatting | Operates on the syntax stream (CST) independently of theme resolution; token-preserving, idempotent, malformed-safe; SHALL NOT change classification.
+| Streams | Derived, never authored; presentation-neutral (no CSS, colors, fonts, classes, HTML); JSON and XML serialization through LutaML models (RS 3001, RS 3006, RS 3010), never hand-rolled; total byte coverage, exact reconstruction; carries language, entry, and package checksums.
+| Backend | Materialises appearance only at the final step from the presentation expression; SHALL NOT re-tokenize, re-classify, or invent styling; SHALL report properties its media cannot express. Highlighting markup, classes, CSS, and HTML SHALL NOT be embedded in document XML or shared semantic XML; document XML carries content, language, and structure (callouts, annotations, `linenums`), with derived semantic streams as an optional presentation-neutral overlay (SML 12).
+|===
+
+=== Layer diagram
+
+.Layer diagram
+. Source and pipeline configuration — UTF-8 source text; language id and entry; vocabulary version; selected theme; optional formatting model.
+. Grammar recognition — PARG grammar (`.parg`; Parsanol PN 1 and PN 2). Answers syntax only: entries, captures, paths, spans. No roles; no appearance.
+. Semantic classification — `.smls` semantics package (`semalume.semantics`). Binds captures and paths to vocabulary roles and modifiers; never appearance.
+. Vocabulary — canonical roles with a parent hierarchy and modifiers (`semalume.vocabulary`); the only contract between semantics and themes.
+. Derived streams — syntax stream/lossless CST and semantic token stream (offset, length, line, column, role, modifiers, language), presentation-neutral and serializable per LutaML.
+. Theme resolution — `.slt` theme (`semalume.theme`; base or derived flavor theme with `extends`). Maps role and modifiers to a medium-neutral style expression over the full text property set.
+. Presentation expression — `semalume.presentation` spans with resolved style expressions; medium `neutral`.
+. Formatting — `.smlf` formatting package (`semalume.formatting`); whitespace, indentation, and line breaking over the CST; independent of appearance.
+. Backend projection — HTML+CSS, ANSI, LaTeX, PDF 1.4, DOCX (OOXML WordprocessingML), editor semantic tokens.
+
+== Sources, packages, and naming
+
+=== Sources are authored, packages are built
+
+Sources are human-authored DSL texts (`.parg`, `.smls`, `.slt`, `.smlf`); compiled packages are deterministic JSON derived from them. A package SHALL NOT be authored or edited; a source tree SHALL NOT contain compiled JSON. The build writes under an explicit build directory:
+
+[source]
+----
+build/artifacts/
+  languages/<id>/<id>.parg.json     # compiled PARG package (PN 2)
+  languages/<id>/<id>.smls.json     # compiled semantics package (semalume.semantics)
+  languages/<id>/<id>.package.json  # language package index (semalume.language-package)
+  themes/<id>.smlt.json             # compiled theme package (semalume.theme)
+  formatting/<id>.smlf.json         # compiled formatting package (semalume.formatting)
+  vocabulary.json                   # vocabulary artifact (semalume.vocabulary)
+  index.json                        # theme build index (semalume.theme-build-index)
+----
+
+Language directories hold the manifest, `.parg`/`.smls` sources, a golden corpus reference and optional intentional-difference records; theme directories hold `.slt` sources and the Rouge-token-to-role mapping; formatting directories hold `.smlf` sources. None holds compiled JSON.
+
+The build SHALL be deterministic: the same sources, vocabulary, and compiler version SHALL produce byte-identical packages. Packages SHALL NOT contain timestamps, host paths, random identifiers, locale-dependent text, or unordered map iteration. A build SHALL write only under the explicit output directory and SHALL NOT modify source trees.
+
+=== Package kinds
+
+Every compiled package SHALL declare `kind`, `schema_version`, and a `checksum`.
+
+[cols="1,2",options="header"]
+|===
+| Kind | Produced from
+| `semalume.semantics` | `.smls`
+| `semalume.theme` | `.slt` (derived themes record `extends`)
+| `semalume.formatting` | `.smlf`
+| `semalume.language-package` | build of a language directory
+| `semalume.language` | `manifest.json`
+| `semalume.corpus` | `corpus/corpus.json`
+| `semalume.vocabulary` | `vocabulary/semalume-vocabulary.json`
+|===
+
+PARG grammar packages carry the Parsanol PN 2 envelope and are not a Semalume package kind. Derived kinds (`semalume.presentation`, `semalume.cst`, `semalume.editor-tokens`, `semalume.model-graph`, `semalume.format-edits`, `semalume.incremental-receipt`) are defined by SML 7 and SML 8.
+
+=== Naming and extensions
+
+[cols="2,1,2,2,2",options="header"]
+|===
+| Source | Extension | Root keyword | Compiled output | Kind
+| PARG grammar | `.parg` | PARG grammar (PN 1) | `<id>.parg.json` | PARG envelope (PN 2)
+| Semantics | `.smls` | `semalume_semantics "1.0" language <id> { … }` | `<id>.smls.json` | `semalume.semantics`
+| Theme | `.slt` | `semalume_theme "<id>" { … }` (derived: `extends "<base>"`) | `<id>.smlt.json` | `semalume.theme`
+| Formatting | `.smlf` | `semalume_formatting "<id>" { … }` | `<id>.smlf.json` | `semalume.formatting`
+| Language manifest | `manifest.json` | JSON model | — | `semalume.language`
+| Language package index | — | build output | `<id>.package.json` | `semalume.language-package`
+| Corpus | `corpus.json` | JSON model | — | `semalume.corpus`
+| Vocabulary | `semalume-vocabulary.json` | JSON model | `vocabulary.json` | `semalume.vocabulary`
+|===
+
+* Language ids SHALL match `^[a-z][a-z0-9_]*$` and equal the semantics `language` field and manifest `id`; theme ids SHALL match `^[a-z0-9][a-z0-9._-]*$`.
+* Versions SHALL be semantic versions; schema version is independent; kind strings are reserved.
+* `.semalume` sources and `.smla` profiles are retired; a flavor SHALL be a derived theme (`.slt` with `extends`).
+
+=== Identity, checksums, and versioning
+
+Every package SHALL carry a checksum over its canonical envelope with `checksum` excluded, in the canonical JSON of Parsanol PN 2. A semantics package SHALL record the grammar checksum and source hash, and a runtime SHALL verify the pairing before parsing. A manifest SHALL record its source hashes and vocabulary version; a corpus SHALL pin `grammar_checksum` and `semantics_checksum`; a derived theme SHALL record `extends` and resolve selectors against the base at compile time. Packages SHALL declare their vocabulary version, and a resolver SHALL reject roles or modifiers absent from it. Loading SHALL verify kind, schema version, checksum, and pairing, failing loudly with a typed diagnostic and never falling back to an unverified package.
+
+== Pipeline
+
+The normative pipeline is:
+
+. Resolve language identity and entry.
+. Verify the grammar and semantics packages (kind, schema version, checksum, pairing, source hashes).
+. Parse the source text with the verified PARG grammar (PN 1, PN 2).
+. Evaluate semantics bindings over the parse tree: defaults for text, whitespace, unparsed, and invalid regions; modifier accumulation; embedded delegation (SML 11).
+. Emit the semantic token stream and, when requested, the lossless syntax stream (CST); both presentation-neutral.
+. When presentation is requested, resolve each token's role and modifiers against the vocabulary and selected theme.
+. Assemble the medium-neutral presentation expression (`semalume.presentation`).
+. Project through the requested backend: HTML+CSS, ANSI, LaTeX, PDF 1.4, DOCX, or editor tokens.
+
+Formatting consumes the syntax stream and a formatting package, produces text edits, and never consults the theme; it SHALL NOT change classification.
+
+* The same input bytes, language, entry, package checksums, vocabulary version, theme checksum, and engine major version SHALL produce byte-identical canonical streams and projections; parsing and classification SHALL NOT depend on the selected theme.
+* A runtime SHALL NOT compile DSL sources in production; it SHALL consume compiled packages (SML 9). Caching SHALL be keyed by content checksum and SHALL NOT change observable results.
+* Diagnostics SHALL be separate from streams; a caller ignoring them SHALL still receive the deterministic partial stream with recovery markers.
+
+== Serialization and representation
+
+Semantic and syntax streams SHALL be serializable as JSON and XML. Their models are declared in LutaML per RS 3010; XML follows RS 3006; model language semantics follow RS 3001. Implementations SHALL use framework-provided serialization over declared models and SHALL NOT hand-roll `to_h`, `from_h`, `to_json`, or `from_json` conversions.
+
+Serialized streams carry identity, spans, classifications, and diagnostics only. They SHALL NOT carry appearance: no color, font, class, CSS, HTML, or backend-specific value. Appearance exists only in a theme package and in the presentation expression resolved at the end of the pipeline.
+
+An illustrative semantic token stream excerpt (JSON; the normative model is SML 6):
+
+[source,json]
+----
+{
+  "language": "json",
+  "entry": "main",
+  "tokens": [
+    { "offset": 0, "length": 1, "line": 1, "column": 1, "role": "punctuation", "modifiers": [] },
+    { "offset": 1, "length": 3, "line": 1, "column": 2, "role": "entity.name.label", "modifiers": [] },
+    { "offset": 4, "length": 1, "line": 1, "column": 5, "role": "punctuation", "modifiers": [] }
+  ],
+  "diagnostics": []
+}
+----
+
+The XML representation carries the same fields and nothing else; SML 12 gives allowed and forbidden document-context XML examples.
+
+== Conformance
+
+A conformance claim SHALL name its class or classes, SML edition, implementation and engine versions, supported schema versions, and the checksums of evidence packages. An implementation MAY claim a subset; an unclaimed class SHALL be reported unsupported.
+
+=== Grammar and semantics compiler conformance
+
+A conforming compiler SHALL compile `.smls`, `.slt`, and `.smlf` into `semalume.semantics`, `semalume.theme`, and `semalume.formatting` packages with `kind`, schema and vocabulary versions, and checksums; SHALL validate bindings against `.parg` captures and paths, rejecting compiled JSON as a grammar reference and rejecting unknown roles, modifiers, or paths in strict mode; SHALL record the grammar checksum and source hash; SHALL emit canonical JSON reproducible by rebuild; and SHALL NOT write packages into source trees.
+
+=== Engine and runtime conformance
+
+A conforming engine or runtime SHALL verify packages before use (kind, schema version, checksum, grammar pairing, source hashes) and fail with a typed diagnostic; SHALL produce the canonical semantic token stream byte for byte with total coverage, exact byte offsets and lengths, one-based line and column, and no split UTF-8 characters; SHALL preserve source text on round trip and handle malformed input with explicit unparsed, invalid, or recovered spans; SHALL expose diagnostics separately; SHALL support embedded-language delegation and full/range/delta token operations (SML 7, SML 11); and SHALL NOT embed presentation in parsing, classification, or streams.
+
+=== Theme resolver conformance
+
+A conforming theme resolver SHALL expand named styles before inline properties and apply the precedence of fallback, root-to-leaf parent-role cascade with modifier-specific selectors winning, and derived-theme overrides over the base; SHALL resolve every vocabulary role through the fallback; SHALL support the full text property set: foreground, background, highlight, bold, italic, underline, overline, strikethrough, superscript, subscript, font_family, font_style, font_weight, font_width, and named; SHALL resolve media settings from the theme; and SHALL NOT mutate roles or modifiers or reorder tokens.
+
+=== Formatting model conformance
+
+A conforming formatter SHALL interpret a `semalume.formatting` model over the syntax stream for full, range, and on-type edits; SHALL be idempotent, token-preserving, and malformed-safe; and SHALL NOT depend on a theme.
+
+=== Presentation backend conformance
+
+A conforming backend SHALL consume a presentation expression and output for its declared medium only; SHALL implement at least one of HTML+CSS, ANSI, LaTeX, PDF 1.4, DOCX, or editor semantic tokens; SHALL map the resolved style expression without adding, removing, or reinterpreting values and report properties its media cannot express; SHALL derive HTML spans and deterministic scoped CSS from role, modifiers, theme class prefix, and resolved style; SHALL emit WordprocessingML run properties directly; and SHALL NOT return highlighting markup to a document model or shared stream.
+
+=== Protocol server conformance
+
+A conforming protocol server SHALL implement LSP 3.18 semantic tokens and the negotiated capability set, or the SMP JSON-RPC surface (SML 10); SHALL encode positions and tokens in the negotiated UTF-8, UTF-16, or UTF-32 encoding; SHALL declare capabilities from the language model; and SHALL NOT contain language-specific parsing or styling logic.
+
+=== Document integration conformance
+
+A conforming document integration, including the Metanorma profile of SML 12, SHALL keep document XML free of highlighting markup, CSS, classes, HTML spans, and HTML tables; SHALL derive semantic tokens and SHALL NOT author them; SHALL select the theme in pipeline configuration and resolve appearance only at final backends; and SHALL validate backend output against the theme-resolved presentation expression.
+
+=== General requirements
+
+An implementation SHALL NOT knowingly violate a "SHALL" of a claimed class; SHOULD deviations SHALL be documented. Conformance receipts SHOULD identify packages, corpora, and tool versions (SML 13, SML 14).

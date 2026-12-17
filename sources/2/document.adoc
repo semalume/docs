@@ -1,0 +1,453 @@
+= SML 2: The Semalume semantics language (.smls) and semalume.semantics package
+:docnumber: 2
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: The Semalume semantics language (.smls) and semalume.semantics package
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the Semalume model-driven syntax highlighting platform. It specifies the Semalume semantics language (`.smls`), the statements by which a semantics source binds a PARG grammar to semantic roles and modifiers, the compile-time checks that pair semantics with grammar, and the compiled `semalume.semantics` package. It cites, and does not restate, the Parsanol specifications for PARG grammar sources and artifacts and the LutaML specifications for model declarations and serialization.
+
+== Introduction
+
+Semalume separates grammar recognition, semantic classification, theme and appearance resolution, formatting, and medium-specific presentation. A PARG grammar answers only which syntax structures exist and where they begin and end. It does not say what those structures mean. The semantics language supplies that missing layer: a `.smls` source selects named captures and capture paths from a compiled grammar and assigns each a semantic role, optionally qualified by semantic modifiers. The role vocabulary is language-agnostic; the same `keyword.control` or `entity.name.function` means the same thing in every language.
+
+A semantics source is authored text. It is compiled deterministically into a `semalume.semantics` package, which is a build output and is never authored. The package records the bindings, the fallback defaults, the embedded-language declarations, the vocabulary version, the identity and checksum of the paired grammar package, the hash of the source that produced it, and a checksum over the whole envelope. Every runtime loads the same package and evaluates the same bindings, so highlighting, editor tokens, and diagnostics agree across implementations.
+
+This document is normative for the syntax of `.smls` sources, the compile-time validation of grammar references and selectors, the structure and canonical form of the `semalume.semantics` package, its pairing with a PARG grammar package, and the conformance classes of semantics sources, compilers, packages, and validators.
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as described in RFC 2119 and RFC 8174.
+
+== Scope
+
+This document specifies:
+
+* the lexical structure and statement syntax of `.smls` sources, including the document header, the grammar declaration, rule and path bindings, modifier clauses, embedded-language declarations, and comments;
+* the resolution of selectors against the captures produced by the declared grammar entry, and the meaning of binding precedence;
+* the compile-time contract of a Semalume compiler: in-process compilation of the paired `.parg` source through Parsanol, verification of the grammar source hash, validation of roles and modifiers against the vocabulary, and the diagnostic codes it emits;
+* the `semalume.semantics` package envelope: required and optional fields, defaults, normalization and deterministic ordering of bindings and embedded declarations, canonical form, checksum, and source hash;
+* the pairing contract between a semantics package and a compiled PARG grammar package;
+* the `compile`, `lint`, and `validate` operations of the Semalume command line, and conformance classes.
+
+This document does not specify the PARG grammar language or the PARG artifact format. Those are defined by Parsanol Specification PN 1 (PARG — The Parsanol grammar language) and Parsanol Specification PN 2 (The PARG artifact format); testing and rule documentation by PN 5; the capture schema format by PN 6; and the conformance corpus protocol by PN 7. A `.smls` source references a `.parg` grammar source, never a compiled `.parg.json` package. This document does not restate the JSON and XML serialization mappings of models; those are defined by LutaML RS 3001 (Language), RS 3006 (XML Namespaces), and RS 3010 (LML declarations). It also does not specify the vocabulary entries (SML 5), the stream models (SML 6, SML 7), theme resolution (SML 3, SML 8), the protocol surfaces (SML 10), or the runtime semantics of embedded languages (SML 11); embedded declarations are specified here only as a syntax and package field.
+
+== Normative references
+
+* Parsanol Specification PN 1 — PARG — The Parsanol grammar language.
+* Parsanol Specification PN 2 — The PARG artifact format.
+* Parsanol Specification PN 5 — PARG testing and rule documentation.
+* Parsanol Specification PN 6 — Capture schema format.
+* Parsanol Specification PN 7 — Conformance protocol: corpora, promotion, and the pending ledger.
+* LutaML RS 3001 — LutaML Language.
+* LutaML RS 3006 — XML Namespaces.
+* LutaML RS 3010 — LML declarations.
+* SML 1 — Semalume architecture, terminology, and model layers.
+* SML 3 — The Semalume theme language (`.slt`) and `semalume.theme` package.
+* SML 5 — Semalume vocabulary, roles, and modifiers.
+* SML 6 — The Semalume semantic stream model and serialization.
+* SML 7 — The Semalume syntax stream, lossless CST, incremental model, and diagnostics.
+* SML 9 — Semalume packages, manifests, build layout, and data distribution.
+* SML 11 — Semalume embedded languages and multilingual streams.
+* SML 13 — Semalume conformance, corpora, runtime parity, and benchmarking.
+* RFC 2119 and RFC 8174 — Key words for use in RFCs to Indicate Requirement Levels.
+
+References to `.parg` sources and PARG artifacts are exclusively PN 1 and PN 2; this document does not restate them. Where this document defines a model instance that is serialized to JSON or XML, the declaration and the serialization mapping are those of RS 3001 and RS 3010, and XML namespaces are those of RS 3006.
+
+== Terms and definitions
+
+[cols="1,4",options="header"]
+|===
+| Term | Definition
+| semantics source | A UTF-8 `.smls` file whose root statement is `semalume_semantics "1.0" language <id> { … }`, conforming to this document.
+| semantics package | A compiled JSON envelope of kind `semalume.semantics`, schema version `1.0.0`, produced from a semantics source. A build output, never authored.
+| paired grammar package | The PARG artifact (PN 2) compiled from the grammar source named by the `grammar` declaration, identified by its checksum and source hash.
+| selector | The subject of a binding or embedded declaration: a single capture name (`rule`) or a dot-separated capture path (`path`).
+| capture | A name attached to a grammar atom and exposed by the compiled entry (PN 6).
+| capture path | A dot-separated sequence of capture names recorded on a parse-tree leaf (`a.b.c`).
+| binding | A `rule` or `path` statement that maps a selector to a vocabulary role and an optional modifier set.
+| role | A dotted semantic category defined by the vocabulary (SML 5), for example `string.quoted.double`.
+| modifier | A canonical additive refinement defined by the vocabulary, for example `declaration`.
+| vocabulary | The versioned role and modifier artifact (`semalume.vocabulary`); the shared contract between semantics, themes, and runtimes.
+| default | A fallback role or modifier set applied when no binding matches or when a region is unparsed, invalid, or whitespace. The set is carried in the package `defaults` object.
+| embedded declaration | An `embed` statement delegating a selector region to a nested grammar and entry. Interpreted at runtime as specified by SML 11.
+| entry | A named start rule of a compiled grammar package.
+| language identifier | A string matching `^[a-z][a-z0-9_]*$`. It names the language and the source file `<language>.smls`.
+| compile diagnostic | A structured record with severity, code, message, file, line, and column.
+| canonical JSON | The compact, key-sorted JSON convention used for checksums; see clause "Canonical form and checksum" and PN 2.
+| source hash | A `sha256:` digest over the exact UTF-8 bytes of a source file.
+| checksum | A `sha256:` digest over the canonical serialization of the package envelope excluding the `checksum` member itself.
+|===
+
+== The semantics language
+
+=== Encoding and lexical structure
+
+A `.smls` source SHALL be UTF-8 text. It is line-oriented: each non-empty line, after comment removal, is either the header, a statement, or a lone closing brace. A statement SHALL occupy one line; multi-line statements, block comments, and multi-line quoted strings are not part of the language and MUST NOT be used. Both LF and CRLF line endings SHALL be accepted; the line terminator does not form part of a string literal.
+
+A `#` character begins a line comment when it occurs outside a quoted string. The comment runs to the end of the line and is discarded before the line is classified. Inside a quoted string, `#` is an ordinary character. A backslash MAY escape the following character inside a quoted string; in particular `\"` escapes a double quote and `\\` escapes a backslash. A quoted string MUST begin and end on the same line.
+
+Keywords are case-sensitive: `semalume_semantics`, `language`, `grammar`, `entry`, `rule`, `path`, `scope`, `modifier`, `embed`, `with`, and `max_depth`. A selector, role, or modifier token consists of ASCII letters, digits, and underscores, and a selector or role MAY additionally contain dots. Connective words, identifiers, and literal punctuation are separated by ASCII whitespace. Tabs are treated as whitespace. Blank lines are ignored. A `{` line inside the body is not allowed: brace groups are not part of the grammar and are rejected.
+
+=== Document header
+
+The first non-empty line SHALL be the document header:
+
+[source]
+----
+semalume_semantics "<version>" language <language-id> {
+----
+
+The version string MUST be `"1.0"`. A different version is rejected with the diagnostic `unsupported-version`. The language identifier MUST match `^[a-z][a-z0-9_]*$`; it is recorded in the package `language` field. Whitespace between the tokens of the header is permitted, and the header MUST end with the opening brace. The body starts on the next line and ends with a line containing only `}`. No non-empty content is permitted after the closing brace. A source that is empty or lacks a well-formed header is rejected with `missing-header`; a source that ends without a closing brace is rejected with `unclosed-block`; content after the closing brace is rejected with `trailing-content`.
+
+A conforming source SHOULD be named `<language>.smls`, matching its declared language identifier. A different file name does not prevent compilation, but the compiler emits the warning `source-name-mismatch`.
+
+=== Grammar declaration
+
+A semantics source MUST contain exactly one grammar declaration:
+
+[source]
+----
+grammar "<path>" entry "<entry>"
+----
+
+The path names a PARG grammar DSL source (`.parg`, PN 1) resolved relative to the directory containing the `.smls` source. The entry names one entry of the compiled grammar artifact (PN 2) and the header entry is recorded in the package `grammar.entry` field. The declaration MAY appear on any line of the body; its position carries no meaning.
+
+The grammar reference MUST name the `.parg` source and MUST NOT name a compiled PARG JSON package. A reference whose path ends in `.json` is rejected with the diagnostic `grammar-source-json` before the file is opened. If the declared source cannot be located, parsed, compiled, or its embedded source hash cannot be verified, the compiler emits `grammar-source`. If the compiled grammar has no entry with the declared name, the compiler emits `unknown-entry`. A second grammar declaration is rejected with `duplicate-grammar`; a body without any grammar declaration is rejected with `missing-grammar`.
+
+=== Bindings
+
+A binding maps a selector to a role and an optional modifier set. Two forms are defined:
+
+[source]
+----
+rule <capture> -> scope <role> [modifier <name>[,<name>]...]...
+path <a>.<b>[.<c>...] -> scope <role> [modifier <name>[,<name>]...]...
+----
+
+The keyword `rule` or `path` selects the selector kind. The selector is followed by the literal arrow and keyword `-> scope`. The role is a dotted identifier. The optional modifier clause consists of one or more `modifier` keywords, each followed by a comma-separated list of modifier names; the clause MAY be repeated. A `rule` selector MUST be a single name. A `path` selector MUST contain at least two dot-separated segments.
+
+A role MUST be a role name present in the vocabulary used for compilation (SML 5), and every modifier MUST be a modifier name present in that vocabulary. An unknown role is reported with `unknown-role`; an unknown modifier with `unknown-modifier`. Validation of a binding's role and modifiers precedes validation of its selector, and all bindings are validated even when an earlier binding is in error.
+
+A source MUST NOT declare two bindings with the same `(kind, selector)` pair. A repeated pair is rejected with `duplicate-binding`, naming the line of the first declaration. A binding with the same selector but a different kind is a distinct binding, and its relative precedence is defined by binding resolution (clause "Selector resolution and precedence"), not by source order.
+
+=== Embedded declarations
+
+An embedded declaration delegates a region of the paired grammar to a nested language:
+
+[source]
+----
+embed <selector> with grammar "<path>" entry "<entry>" [max_depth <N>]
+----
+
+The selector is a capture name or a dot-separated capture path; a selector containing a dot is classified as a `path` selector, otherwise as a `rule` selector. The grammar path names the nested `.parg` grammar source, resolved relative to the directory of the declaring source. The entry names an entry of the compiled nested grammar. The optional `max_depth` is a decimal integer that MUST be at least 1; when omitted the value is 4. A value less than 1 is rejected with `invalid-depth`. An embedded grammar reference that names a compiled JSON package is rejected with `grammar-source-json`.
+
+The nested grammar source is compiled in-process via Parsanol (PN 1, PN 2), and its source hash is verified. Failure to compile, or a source hash mismatch, is reported as `embedded-grammar`; a missing entry in the nested grammar is reported as `unknown-embedded-entry`. The nested language identifier is derived from the basename of the grammar path by removing a trailing `.parg` (or, if present, `.parg.json`) or, failing those, the file extension; the result MUST match `^[a-z][a-z0-9_]*$` and otherwise yields `invalid-embedded-language`. The declaration's selector is validated against the captures of the paired grammar exactly as a binding selector is. The runtime meaning of an embedded declaration is specified by SML 11.
+
+[cols="1,3,2",options="header"]
+|===
+| Statement | Form | Cardinality in body
+| Header | `semalume_semantics "1.0" language <id> {` | Exactly one, first non-empty line
+| Grammar | `grammar "<path>" entry "<entry>"` | Exactly one
+| Rule binding | `rule <capture> -> scope <role> [modifier …]` | Zero or more
+| Path binding | `path <a>.<b>… -> scope <role> [modifier …]` | Zero or more
+| Embedded declaration | `embed <selector> with grammar "<path>" entry "<entry>" [max_depth <N>]` | Zero or more
+|===
+
+== Compilation
+
+=== Compile-time pipeline
+
+A conforming compiler SHALL perform the following steps in order, collecting diagnostics and producing a package only when no error was collected:
+
+. Read the source as UTF-8 and parse it according to clause "The semantics language", producing the document header, grammar declaration, bindings, embedded declarations, and syntax diagnostics.
+. Check for duplicate bindings (`duplicate-binding`).
+. If any error was collected, stop; no package is produced.
+. If the source basename differs from `<language>.smls`, record the warning `source-name-mismatch`.
+. Validate the document against the vocabulary, the compiled grammar, and the nested grammar sources: role and modifier membership, selector resolution, and embedded declarations.
+. If no error was collected, build the package envelope, normalize and order its arrays, compute the checksum, and write canonical JSON to the output path. The default output path replaces the `.smls` suffix of the source with `.smls.json`.
+
+Compilation SHALL be deterministic and offline: it reads only the source, the grammar sources it references, the nested grammar sources referenced by embedded declarations, and the vocabulary. It SHALL NOT read timestamps, the current working directory, environment-specific data, or random values into the package. Given identical source bytes, vocabulary content, grammar source bytes, and compiler identity, the canonical envelope MUST be identical, and the checksum MUST be identical.
+
+=== Compiling the paired grammar source
+
+The compiler compiles the declared `.parg` source in-process through Parsanol's PARG parser, import merger, and compiler, following PN 1 and PN 2. The compiled envelope is the source of truth for the grammar checksum, the grammar source hash, the set of entries, and the capture names of an entry. The compiler SHALL NOT accept a precompiled `.parg.json` as the grammar reference of an authored source.
+
+Before consulting the compiled grammar, the compiler verifies the compiled envelope's embedded source against its declared source hash: it computes the SHA-256 digest of the embedded source text and compares it with the declared `source_hash`. A mismatch is an error (`grammar-source`). The compiler exposes the grammar checksum exactly as declared by the PARG package, and the source hash as a `sha256:`-prefixed digest of the grammar's embedded source.
+
+Capture names of the declared entry are obtained from the compiled entry's named atoms, as defined by the capture schema format (PN 6): the compiler collects every name that the entry's compiled shape marks as a named capture and de-duplicates and sorts the result. A `rule` binding selector MUST equal a name in this set; otherwise the compiler reports `unknown-rule`. A `path` binding selector MUST have at least two segments (otherwise `invalid-path`), and every segment MUST equal a name in this set; the first segment that does not is named in the diagnostic `unknown-path`. This validation is membership-based: the compiler confirms that every segment is a capture produced by the entry; it does not, and is not required to, prove that the sequence of segments is reachable as an actual parse path.
+
+The package records `grammar.checked_entries` as an array naming the grammar entries against which the semantics source was checked. The reference compiler writes a singleton array containing the declared `entry`. Consumers MUST treat the array as informational; pairing is proven by checksum and source hash, not by `checked_entries`.
+
+=== Selector resolution and precedence
+
+Selector validation at compile time establishes that a selector can match something the grammar emits. At runtime (SML 6, SML 7) the evaluator binds a parse-tree leaf to the first applicable binding, using the following precedence:
+
+* a binding whose kind is `path` and whose selector equals the leaf's full capture path scores above a `rule` binding whose selector equals the leaf's last capture name;
+* a higher score wins regardless of the position of the binding in the array;
+* among bindings with equal score, the first binding in the package's normalized order (see clause "Bindings array") wins;
+* if no binding applies, the leaf takes the package `defaults.role` and `defaults.modifiers`.
+
+The compiler sorts bindings so that source order never affects a tie. Implementations MUST NOT depend on source declaration order. The defaults and gap classification rules are normative as recorded data: the package `defaults` object carries the role applied to unbound leaves, the role applied to whitespace gaps, the role applied to unparsed non-whitespace gaps when parsing succeeded, the role applied to invalid spans when parsing failed, and the modifier set applied with these fallback roles.
+
+=== Diagnostics
+
+A compile diagnostic has a severity (`error` or `warning`), a stable code, a message, and the source file, line, and column. Warnings do not prevent package production; any error does. Diagnostics are reported in the order they are produced, with source coordinates pointing into the `.smls` source (or into the nested grammar reference line for embedded declarations).
+
+[cols="1,1,3",options="header"]
+|===
+| Code | Severity | Condition
+| `missing-header` | error | The first non-empty line is not a valid header, or the source is empty.
+| `unsupported-version` | error | The header version string is not `"1.0"`.
+| `unclosed-block` | error | The body has no closing brace.
+| `missing-grammar` | error | The body has no grammar declaration.
+| `duplicate-grammar` | error | A second grammar declaration is given.
+| `unexpected-statement` | error | A body line is not a recognized statement, is a brace group, or has a malformed modifier clause.
+| `trailing-content` | error | A non-empty line follows the closing brace.
+| `invalid-depth` | error | An embedded declaration has `max_depth` less than 1.
+| `duplicate-binding` | error | Two bindings have the same `(kind, selector)` pair.
+| `source-name-mismatch` | warning | The source basename is not `<language>.smls`.
+| `grammar-source-json` | error | A grammar or embedded grammar reference names a compiled JSON package.
+| `grammar-source` | error | The grammar source is missing, cannot be compiled, or its source hash does not verify.
+| `unknown-entry` | error | The declared entry is not present in the compiled grammar.
+| `unknown-role` | error | A binding role is not in the vocabulary.
+| `unknown-modifier` | error | A binding modifier is not in the vocabulary.
+| `unknown-rule` | error | A rule selector is not a capture name of the entry.
+| `invalid-path` | error | A path selector has fewer than two segments.
+| `unknown-path` | error | A path selector segment is not a capture name of the entry.
+| `embedded-grammar` | error | An embedded grammar source cannot be compiled or its source hash does not verify.
+| `unknown-embedded-entry` | error | An embedded declaration names an entry absent from the nested grammar.
+| `invalid-embedded-language` | error | The identifier derived from the embedded grammar path does not match the language identifier pattern.
+|===
+
+A validator that re-checks an already compiled package reports the codes in the same table for content conditions it can observe, and uses the additional codes of clause "Lint, compile, and validate": `wrong-kind`, `unsupported-schema`, `checksum-mismatch`, `vocabulary-version`, `grammar-checksum-mismatch`, `grammar-source-hash-mismatch`, `source-hash-mismatch`, `source-missing`, `missing-artifact`, `invalid-json`, and `grammar-artifact`.
+
+== The compiled semantics package
+
+=== Envelope
+
+A semantics package is a JSON object conforming to the `semantics-package` schema (version 1.0.0). Its members are:
+
+[cols="1,1,3,1",options="header"]
+|===
+| Field | Type | Meaning | Required
+| `kind` | const `semalume.semantics` | Package kind discriminator. | Yes
+| `schema_version` | const `1.0.0` | Schema version of this envelope. | Yes
+| `language` | language identifier | The language declared by the header. | Yes
+| `language_version` | string | Optional version of the language definition. The reference compiler does not emit it; consumers MUST tolerate its absence. | No
+| `vocabulary_version` | semantic version | The version of the vocabulary used to validate roles and modifiers. | Yes
+| `compiler` | object `{name, version}` | Identity of the compiler that produced the package. | Yes
+| `grammar` | object | Identity and pairing of the compiled grammar: `file`, `entry`, `checked_entries`, `checksum`, `source_hash`. | Yes
+| `source` | object `{file, hash}` | Basename of the `.smls` source and its `sha256:` source hash. | Yes
+| `defaults` | object | Fallback roles and modifier set (clause "Defaults"). | Yes
+| `bindings` | array | Normalized bindings (clause "Bindings array"). | Yes
+| `embedded` | array | Normalized embedded declarations (clause "Embedded array"). | No (emitted as `[]`)
+| `diagnostics` | array | Reserved for diagnostics embedded in the package; a successfully compiled package carries an empty array. | No
+| `tests` | array | Reserved for in-package tests; the reference compiler does not emit it. | No
+| `checksum` | `sha256:` digest | Canonical checksum over the envelope excluding this member. | Yes
+|===
+
+The envelope has no members beyond those listed; additional properties are not allowed by the schema. The `compiler` object has exactly `name` and `version`, and `name` identifies the implementation that produced the package (the reference compiler writes `semalume-ruby`).
+
+The `grammar` object contains exactly:
+
+[cols="1,3",options="header"]
+|===
+| Field | Meaning
+| `file` | Basename of the compiled grammar source named by the declaration (for example `json.parg`).
+| `entry` | The grammar entry declared by the `grammar` statement.
+| `checked_entries` | Array of entry names validated against the grammar; the reference compiler writes the singleton array containing `entry`.
+| `checksum` | The checksum of the compiled PARG artifact, verbatim from the PARG package (PN 2).
+| `source_hash` | The `sha256:` digest of the grammar source embedded in the PARG package, prefixed with `sha256:`.
+|===
+
+The `source` object contains exactly the basename of the authored `.smls` file and the `sha256:` digest of its UTF-8 bytes. The source hash is computed over the exact bytes of the file, independent of line-ending normalization by the compiler.
+
+=== Defaults
+
+The `defaults` object carries the fallback classification used when no binding applies and for source regions that the grammar leaves uncovered or fails to parse. It contains exactly:
+
+[cols="1,1,3",options="header"]
+|===
+| Field | Value in the reference defaults | Meaning
+| `role` | `text` | Role applied to a grammar leaf for which no binding matches.
+| `whitespace_role` | `whitespace` | Role applied to a non-empty gap whose content is entirely whitespace (including line breaks).
+| `unparsed_role` | `unparsed` | Role applied to a non-empty non-whitespace gap when parsing succeeded but no leaf covered the region.
+| `invalid_role` | `invalid` | Role applied to a non-empty gap when parsing failed and the region could not be recovered.
+| `modifiers` | `[]` | Modifier names applied together with these fallback roles; must be empty or a subset of the vocabulary modifier set.
+|===
+
+The four role values and every modifier value in `defaults` MUST be members of the vocabulary named by `vocabulary_version`. A gap is split into maximal whitespace runs and non-whitespace runs before classification. When parsing failed, the reference runtime additionally appends the `recovered` modifier to the invalid-role fallback set. The exact gap-classification procedure belongs to the stream model (SML 6, SML 7); the data recorded here is normative for any implementation that claims parity.
+
+=== Bindings array
+
+Each element of `bindings` is an object with the following members; no other member is allowed:
+
+[cols="1,1,3",options="header"]
+|===
+| Field | Type | Meaning
+| `kind` | `rule` or `path` | The selector kind declared by the statement.
+| `selector` | non-empty string | The capture name or dotted capture path.
+| `role` | non-empty string | A vocabulary role name.
+| `modifiers` | array of strings | The declared modifier names, de-duplicated and sorted ascending.
+| `language` | string | Reserved for language-scoped bindings. The reference compiler does not emit it; consumers MUST tolerate its absence.
+|===
+
+Normalization is mandatory: within each binding, `modifiers` MUST be de-duplicated and sorted ascending (byte order of the names); the `bindings` array MUST be sorted ascending by the pair `(kind, selector)`; and no two bindings may share `(kind, selector)`. The array order is therefore a function of the binding set alone and is independent of the order of statements in the source.
+
+=== Embedded array
+
+Each element of `embedded` is an object with the following members; no other member is allowed:
+
+[cols="1,1,3",options="header"]
+|===
+| Field | Type | Meaning
+| `selector` | non-empty string | The capture name or dotted capture path that triggers delegation.
+| `selector_kind` | `rule` or `path` | Whether `selector` names a capture or a capture path. The reference compiler always writes it; when absent, consumers derive `path` if the selector contains a dot, otherwise `rule`.
+| `language` | non-empty string | The nested language identifier derived from the embedded grammar path.
+| `entry` | non-empty string | The nested grammar entry to parse the region with.
+| `max_depth` | integer ≥ 1 | Maximum delegation nesting from this region. Defaults to 4 when omitted.
+|===
+
+The `embedded` array MUST be sorted ascending by `selector`. The runtime semantics of these fields — how delegation replaces the outer token, how the nested stream is attributed to `language`, how `max_depth` and cycle guards are enforced, and the diagnostics emitted — are specified by SML 11.
+
+=== Canonical form and checksum
+
+The canonical JSON convention used for checksums is the one defined for Parsanol artifacts (PN 2): object members are sorted by key, no insignificant whitespace is emitted, strings are UTF-8, and arrays preserve their order. The `checksum` member of a semantics package is computed as:
+
+[source]
+----
+"sha256:" + hex(SHA-256(canonical_json(envelope without "checksum")))
+----
+
+Because the envelope is normalized before checksumming, the checksum is a deterministic function of the declared content, the `vocabulary_version`, the `compiler` identity, and the grammar pairing fields. A consumer MUST verify the checksum by recomputing it over the parsed JSON with the `checksum` member removed. The pretty-printed form written by the reference compiler carries the same data; insignificant whitespace in the file is not covered by the checksum and MUST NOT be treated as significant.
+
+The `source.hash` member is `"sha256:" + hex(SHA-256(UTF-8 bytes of the source file))`. The `grammar.source_hash` member is the `sha256:`-prefixed digest of the grammar source embedded in the PARG package, and `grammar.checksum` is the PARG package checksum (PN 2). Neither is recomputed by the semantics compiler from the `.parg` file directly beyond the source-hash verification described in clause "Compiling the paired grammar source"; both are copied from the compiled PARG envelope.
+
+[source,json]
+----
+{
+  "bindings": [
+    {"kind": "rule", "modifiers": [], "role": "punctuation", "selector": "colon"},
+    {"kind": "rule", "modifiers": [], "role": "entity.name.label", "selector": "key_string"},
+    {"kind": "rule", "modifiers": [], "role": "number.float", "selector": "number_float"},
+    {"kind": "rule", "modifiers": [], "role": "number.integer", "selector": "number_integer"},
+    {"kind": "rule", "modifiers": [], "role": "string.quoted.double", "selector": "string_content"}
+  ],
+  "checksum": "sha256:3d5f634a2a05464ec388b74d0e2ec2de272aed3d7ac2a4fe12415af9e74028a9",
+  "compiler": {"name": "semalume-ruby", "version": "0.1.0"},
+  "defaults": {
+    "invalid_role": "invalid", "modifiers": [], "role": "text",
+    "unparsed_role": "unparsed", "whitespace_role": "whitespace"
+  },
+  "diagnostics": [],
+  "embedded": [],
+  "grammar": {
+    "checked_entries": ["main"],
+    "checksum": "sha256:0414a6270588bac192ffa0ed482861e991e1402a54ae12eb861acf7003d1582",
+    "entry": "main",
+    "file": "json.parg",
+    "source_hash": "sha256:174a1fdfd92bbca1e6b14b82e48758c9722fc39c85937330c0b9e6c122bbf774"
+  },
+  "kind": "semalume.semantics",
+  "language": "json",
+  "schema_version": "1.0.0",
+  "source": {"file": "json.smls", "hash": "sha256:74e78e753b0af137402c74c43004c4d620dd7f6638a69f1203f1ad7b5e3e7181"},
+  "vocabulary_version": "1.0.0"
+}
+----
+
+The excerpt above is a reduced view of a compiled JSON language package: bindings are abbreviated for readability, the checksum shown is that of the full package, and a real package contains every declared binding in sorted order. A package MUST be accepted only if its recomputed checksum equals the stored checksum.
+
+=== Pairing with the grammar package
+
+A semantics package is usable only with the grammar package it was compiled against. On load, an implementation MUST verify all of the following before tokenizing:
+
+. The loaded grammar package's checksum equals `grammar.checksum`.
+. The loaded grammar package's source hash (as a `sha256:` digest) equals `grammar.source_hash`.
+. The loaded grammar package exposes the entry named by `grammar.entry`.
+. If a language identifier is supplied by the caller, it equals the package `language`.
+. The vocabulary in use has version `vocabulary_version` (SML 5).
+
+A failure of any check is a typed load error, not a warning: pairing failures MUST prevent tokenization rather than silently downgrade to another grammar. Validation of a compiled package additionally recomputes the package checksum, checks `kind`, `schema_version`, binding roles and modifiers against the vocabulary, and binding and embedded selectors against the captures of the paired grammar; and, when the source file is present next to the package, verifies `source.hash`. If the source file is absent, the validator reports the warning `source-missing` and continues.
+
+== Lint, compile, and validate
+
+A conforming command-line implementation SHALL expose at least the following operations.
+
+`compile <source>`:: Parses and validates the source, and on success writes the `semalume.semantics` package. The output path is `-o <path>` when given, otherwise the source path with `.smls` replaced by `.smls.json`. Exit status is 0 on success and 1 when any error diagnostic was produced. A vocabulary must be supplied by `--vocabulary <path>` or `SEMALUME_VOCABULARY`; usage errors exit 64.
+`lint <source>`:: Performs the same compilation and diagnostics without writing a package. Exit status is 0 for a clean source and 1 when any error was produced. With `--strict`, any warning also causes exit status 1. The implementation prints diagnostics and a final `lint clean` or `lint failed` line.
+`validate <package.smls.json>`:: Loads a compiled semantics package and validates its kind, schema version, checksum, vocabulary version and membership, grammar pairing, selectors, and source hash. It prints diagnostics and `artifact valid` or `artifact invalid`, and exits 0 or 1 accordingly.
+
+Diagnostics are printed with the location and code, for example `file.smls:7:1: error: [unknown-role] unknown role "kw" (not in vocabulary 1.0.0)`. The compiler SHALL NOT modify source trees or write any file other than its explicit output path. Build layout and distribution are specified by SML 9.
+
+== Conformance
+
+A conformance claim SHALL name its class or classes, the SML edition, the compiler identity, the vocabulary version, and the schema version. An implementation MAY claim a subset; an unclaimed class SHALL be reported unsupported. Conformance classes applicable to this document are:
+
+Semantics source conformance:: A source claims this class when it conforms to the header, statement, comment, and quoting syntax of clause "The semantics language"; declares exactly one grammar source (`.parg`, never `.parg.json`) and entry; uses only vocabulary roles and modifiers; declares at most one binding per `(kind, selector)`; and resolves every rule and path selector to captures of the declared entry.
+
+Compiler conformance:: A compiler claims this class when it compiles `.smls` to `semalume.semantics` packages, resolving the paired `.parg` source through Parsanol (PN 1, PN 2), verifying the grammar source hash, validating selectors against the entry's captures (PN 6), emitting every diagnostic code of clause "Diagnostics" with the stated severity, rejecting `.json` grammar references, normalizing and ordering arrays as specified, computing the checksum as specified, and producing byte-identical canonical output for identical inputs and compiler identity. It SHALL NOT emit a package when an error is present and SHALL NOT include host paths, timestamps, or unordered iteration in the package.
+
+Package conformance:: A package claims this class when it validates against the `semalume.semantics` schema version 1.0.0, has the required members, carries normalized `bindings` and `embedded` arrays, carries a recomputable checksum, names a `vocabulary_version` whose vocabulary contains every role and modifier used, and pairs with the grammar package through both checksum and source hash.
+
+Validator conformance:: A validator claims this class when it performs the checks of clause "Pairing with the grammar package" over a compiled package, reports the corresponding codes (`wrong-kind`, `unsupported-schema`, `checksum-mismatch`, `vocabulary-version`, `unknown-role`, `unknown-modifier`, `grammar-artifact`, `grammar-checksum-mismatch`, `grammar-source-hash-mismatch`, `unknown-entry`, `unknown-rule`, `invalid-path`, `unknown-path`, `source-hash-mismatch`, and the warning `source-missing`), and does not require the source to be present in order to validate a package. A validator SHALL NOT accept a package whose checksum or grammar pairing does not verify.
+
+Consumer conformance:: A runtime or loader claims this class when it verifies kind, schema version, checksum, and grammar pairing before tokenizing, applies binding precedence and defaults as recorded, and treats pairing and checksum mismatch as a load error. Its evaluation of bindings and defaults SHALL be deterministic and independent of source order.
+
+An implementation MUST NOT claim conformance with a "SHALL" requirement it violates; deviations from "SHOULD" requirements SHALL be documented. Cross-runtime canonical-stream equivalence and corpus requirements are specified by SML 13 and PN 7.
+
+== Examples
+
+=== A complete semantics source
+
+[source]
+----
+semalume_semantics "1.0" language json {
+  grammar "json.parg" entry "main"
+
+  # Structural punctuation
+  rule lbrace -> scope punctuation
+  rule rbrace -> scope punctuation
+  rule comma  -> scope punctuation
+
+  # Strings and literals
+  rule key_string      -> scope entity.name.label
+  rule string_quoted   -> scope string.quoted.double
+  rule string_escape   -> scope string.escape
+  rule number_integer  -> scope number.integer
+  rule keyword_const   -> scope keyword.constant
+}
+----
+
+A source with modifiers and an embedded declaration:
+
+[source]
+----
+semalume_semantics "1.0" language example {
+  grammar "example.parg" entry "main"
+
+  path function_definition.name -> scope entity.name.function modifier declaration,definition
+  path variable_assignment.target -> scope entity.name.variable modifier modification
+  embed string_body with grammar "../json/json.parg" entry "main" max_depth 2
+}
+----
+
+In the second example, `function_definition.name` and `variable_assignment.target` are path selectors whose segments must all be captures of the `main` entry of `example.parg`; the `embed` selector `string_body` must be a capture of that entry. The embedded grammar path resolves to the sibling language directory `../json/json.parg`, and the derived embedded language identifier is `json`.
+
+=== Rejected grammar reference
+
+A source that declares `grammar "json.parg.json" entry "main"` is rejected at compilation with the error code `grammar-source-json` and the message that the grammar reference must name the `.parg` DSL source, not a compiled JSON package. No package is produced, and no `.json` grammar path is opened.
+
+=== Diagnostic examples
+
+A binding `rule kw -> scope keyword.controll` produces `unknown-role` at its line, naming `keyword.controll` and the vocabulary version. A binding `rule missing_capture -> scope text` produces `unknown-rule` when the paired entry produces no such capture. A path binding `path a.b.c -> scope text` produces `unknown-path` naming the first segment not present among the entry's captures. A duplicated `rule comma -> scope punctuation` produces `duplicate-binding` naming the line of the first declaration.
+
+=== Determinism check
+
+Given the source, the grammar source, and the vocabulary of the compiled JSON example above, two compilations with the same compiler identity MUST produce identical canonical JSON and the identical checksum `sha256:3d5f634a2a05464ec388b74d0e2ec2de272aed3d7ac2a4fe12415af9e74028a9`. Changing a binding, the vocabulary version, or the compiler identity changes the checksum because all three participate in the checksummed envelope. Changing only the whitespace of the pretty-printed file does not change the checksum and MUST NOT change the result of validation.

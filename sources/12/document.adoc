@@ -1,0 +1,291 @@
+= SML 12: Semalume Metanorma integration profile
+:docnumber: 12
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: Semalume Metanorma integration profile
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the Metanorma integration profile of Semalume: how Semalume model-driven highlighting is derived for, and projected from, Metanorma documents without embedding highlighting markup in the document model.
+
+== Introduction
+
+Metanorma is a standards-authoring toolchain built on Asciidoctor. A Metanorma document may contain code samples as sourcecode blocks. Historically these blocks were rendered by embedding highlighter output in the document model: Rouge-generated HTML tables, classed spans, injected CSS, and a `<source-highlighter-css>` extension element consumed by the Java XSLT/FOP PDF pipeline (`mn2pdf`). That couples content to one appearance, leaks presentation vocabulary into document XML, and forces every medium through HTML and CSS.
+
+This profile specifies how Semalume replaces that pattern. The Metanorma document model carries only content, language, and structure. Semantic tokenization is a derived query over source text, language, semantics package, and vocabulary. Themes are selected in pipeline or flavor configuration. Appearance is resolved only at the final presentation backend, from the shared medium-neutral presentation expression of SML 8. HTML+CSS, Word, and PDF project the same resolved result.
+
+== Scope
+
+This document specifies the Metanorma integration profile: allowed content of `<sourcecode>` in the document model; forbidden legacy highlighting markup; derivation of semantic tokens and optional semantic stream overlays; theme and derived-theme selection; the normative layer diagram; HTML+CSS, Word, and PDF projections (including retirement of CSS parsing in the PDF XSL/FOP path); allowed and forbidden XML examples; and validation and conformance requirements.
+
+It does not specify the Semalume architecture and terminology (SML 1); the DSLs and packages for semantics, themes, and formatting (SML 2, SML 3, SML 4); the vocabulary (SML 5); stream models (SML 6, SML 7); presentation projections (SML 8); protocols (SML 10); or the general conformance harness (SML 13). PARG grammar sources and artifacts are defined by Parsanol Specifications PN 1 and PN 2; model declaration and JSON/XML serialization are defined by LutaML RS 3001, RS 3006, and RS 3010.
+
+== Normative references
+
+Semalume specifications::
+
+* SML 1 — Semalume architecture, terminology, and model layers
+* SML 2 — The Semalume semantics language (`.smls`) and `semalume.semantics` package
+* SML 3 — The Semalume theme language (`.slt`) and `semalume.theme` package
+* SML 4 — The Semalume formatting language (`.smlf`) and `semalume.formatting` package
+* SML 5 — Semalume vocabulary, roles, and modifiers
+* SML 6 — The Semalume semantic stream model and serialization
+* SML 8 — The Semalume presentation model and media projections
+* SML 9 — Semalume packages, manifests, build layout, and data distribution
+* SML 13 — Semalume conformance, corpora, runtime parity, and benchmarking
+
+Parsanol specifications::
+
+* PN 1 — PARG — The Parsanol grammar language
+* PN 2 — The PARG artifact format
+
+LutaML specifications::
+
+* RS 3001 — LutaML Language
+* RS 3006 — XML Namespaces
+* RS 3010 — LML declarations
+
+Other references::
+
+* RFC 2119 and RFC 8174 — Key words for use in RFCs to Indicate Requirement Levels
+* Unicode Standard (UTF-8, UTF-16, UTF-32)
+
+== Terms and definitions
+
+[cols="1,4",options="header"]
+|===
+| Term | Definition
+| sourcecode block | A document-model element `<sourcecode lang="..." id="..." linenums="...">` holding plain source text plus structural callouts and annotations.
+| document XML | The Metanorma document model serialized as XML, before backend rendering.
+| callout, annotation | A structural marker referencing a code position; its placement is derived by the backend from token offsets or line boundaries.
+| derived query | A computation over inputs that are not authored: source text, language, semantics package, vocabulary, and engine version.
+| semantic overlay | An optional derived, presentation-neutral semantic stream associated with a sourcecode block by id and source hash; JSON or XML per LutaML. Never authored; never part of document XML.
+| cache key | The tuple of source hash, language, grammar checksum, semantics checksum, vocabulary version, and engine major version that determines validity of a derived result.
+| flavor theme | A derived `.slt` theme (`semalume_theme "<flavor>" { extends "<base>" ... }`) selecting document appearance in pipeline configuration.
+| backend projection | Materialisation of the presentation expression for a medium: HTML+CSS, Word, PDF, LaTeX, ANSI, or editor tokens.
+| forbidden pattern | A legacy highlighting construct listed in this profile that SHALL NOT appear in document XML, intermediate XML, or shared semantic streams.
+|===
+
+== Model-driven document integration
+
+=== Allowed document model
+
+In the Metanorma document XML, a `<sourcecode>` element SHALL carry:
+
+* the code text as its content, byte-for-byte the source sample, with no added markup or class attributes;
+* `lang`, identifying the Semalume language id or alias (for example `ruby`), used to select the language package;
+* optional `id`, the stable anchor used to key derived streams; and
+* optional `linenums`, a structural request for line numbering; the backend derives numbers from line boundaries.
+
+Structural callouts and annotations MAY appear in the document model as structure referencing code positions. They are not highlighting and SHALL remain in the document model. Their rendered placement SHALL be derived at the backend from token offsets or line boundaries.
+
+The document model SHALL carry no highlighting: no CSS, no classes, no HTML spans or tables, no inline style, no color or font values, and no `<source-highlighter-css>`.
+
+=== Forbidden legacy patterns
+
+The following legacy Metanorma and highlighter patterns SHALL NOT appear in document XML, in an intermediate XML representation, or in a shared semantic stream:
+
+* `rouge-*` classes, including `rouge-line-table`, `rouge-gutter`, and `rouge-code`;
+* `sl-*` classes (the Semalume HTML theme class prefix) or any other CSS class used for highlighting;
+* HTML `<span>` and `<table>` elements inside `fmt-sourcecode` or any equivalent sourcecode formatting output;
+* `<source-highlighter-css>` inside `<metanorma-extension>`, or any CSS block or stylesheet injected into the document XML;
+* `style` attributes or any other appearance value on sourcecode elements;
+* CSS parsing in PDF XSL: the legacy `Util.parseCSS` class lookup in `mn2pdf` and any XSLT that selects styling by CSS class name;
+* any pre-rendered gutter, line-number table, or code-column markup.
+
+These patterns violate the layer contract of SML 1: appearance has been encoded in content. A conformance checker SHALL treat their presence as an integration failure. Producers SHALL NOT emit them; intermediate stages SHALL NOT introduce them; processors SHALL fail the build rather than pass them through.
+
+== Semantic tokenization as a derived model query
+
+Semantic tokens for a sourcecode block SHALL be computed as a derived query:
+
+tokens = query(text, lang, semanticsPackage(lang), vocabulary, entry)
+
+The inputs are the exact source text, the language id or alias, the verified compiled semantics package (`semalume.semantics`, paired with its `.parg.json` grammar), the canonical vocabulary, and the entry. The result is the presentation-neutral semantic token stream of SML 6. It SHALL NOT be authored, stored in the document model, or treated as a second source of truth; any artifact derived from it SHALL identify its inputs.
+
+=== Caching
+
+A cache entry for semantic tokenization SHALL be keyed by the tuple: SHA-256 of the exact source text bytes (source hash); language id or alias; grammar checksum; semantics checksum; vocabulary version; and engine major version (cache format). Any change to the tuple SHALL invalidate the entry. Cache entries SHALL be deterministic and SHALL NOT change the tokens produced by a fresh query. Caches MAY be in-memory, process-local, or content-addressed on disk; they SHALL NOT be stored in the document model or in a source tree. Packages SHALL be verified before use (SML 1, SML 9).
+
+=== Optional semantic stream overlay
+
+An integration MAY emit an optional derived semantic stream overlay associated with a sourcecode block. When present, the overlay SHALL be presentation-neutral and serialized as JSON or XML through the LutaML models of SML 6 and RS 3010, with namespaces per RS 3006. It SHALL NOT be embedded in the document XML and SHALL NOT contain CSS, classes, style, colors, fonts, or HTML.
+
+The overlay SHALL be keyed to the sourcecode `id` and the source hash, and SHALL record the language, entry, grammar checksum, semantics checksum, and vocabulary version. It SHALL be valid only while all of those match the current document and packages; otherwise it SHALL be recomputed or ignored with a diagnostic. Alternatively, an integration MAY keep tokenization out-of-band and query-only, emitting no overlay. Both choices conform.
+
+[cols="1,2",options="header"]
+|===
+| Overlay condition | Required handling
+| Text bytes changed (source-hash mismatch) | SHALL invalidate and recompute.
+| `lang` or entry changed | SHALL invalidate and recompute.
+| Grammar or semantics checksum changed | SHALL invalidate and recompute.
+| Vocabulary version or engine major changed | SHALL invalidate or report incompatible.
+| `id` missing or duplicated | Overlay SHALL NOT be attached; diagnostic.
+|===
+
+== Theme selection
+
+Theme selection is pipeline or flavor configuration, not document content. A Metanorma pipeline or flavor SHALL declare the theme package it uses (a base `.slt` theme or a derived flavor theme) and MAY declare a formatting model. Theme SHALL NOT be selected by an attribute on `<sourcecode>` and SHALL NOT alter grammars or semantics.
+
+A flavor's appearance SHALL be expressed as a derived theme. Its source begins with `extends "<base-theme>"` and compiles to a complete resolved `semalume.theme` package recording `extends` (SML 3):
+
+[source]
+----
+semalume_theme "metanorma-flavor" {
+  extends "github"
+  named_style "strong" {
+    foreground "#aa0000"
+    bold true
+  }
+  selector "keyword.constant" {
+    named "strong"
+  }
+  selector "string.quoted.double" {
+    font_family "monospace"
+    underline true
+  }
+}
+----
+
+A theme, base or derived, SHALL support the full text property set: foreground, background, highlight, bold, italic, underline, overline, strikethrough, superscript, subscript, font_family, font_style, font_weight, font_width, and named. A flavor MAY override named styles, per-role selectors, modifier-specific selectors (for example `declaration`, `readonly`, `recovered` attached to a role), palette entries, and media settings (HTML class prefix, print inheritance, ANSI modes). It SHALL NOT change grammars, semantics, vocabulary roles, or token boundaries.
+
+Theme resolution SHALL follow the precedence of SML 3 and SML 8, shared by every backend: the theme fallback style; selectors along the vocabulary parent-role chain from root to leaf, with modifier-specific selectors winning per role; named styles expanded before inline properties; and, for a derived theme, its named styles and selector overrides winning over the base theme's resolved selectors. The compiled derived theme is self-contained, so backends need not know `extends`.
+
+Theme selection SHALL be recorded in the pipeline configuration or build receipt with theme id, version, and checksum. Backends SHALL apply the theme only at final presentation. A theme change SHALL change only rendered output; it SHALL NOT change the document XML, semantic tokens, or overlays.
+
+== Layer diagram
+
+The normative layer diagram is identical to SML 1:
+
+.Layer diagram
+. Source and pipeline configuration — UTF-8 source text; language id and entry; vocabulary version; selected theme; optional formatting model.
+. Grammar recognition — PARG grammar (`.parg`; Parsanol PN 1 and PN 2). Answers syntax only: entries, captures, paths, spans. No roles; no appearance.
+. Semantic classification — `.smls` semantics package (`semalume.semantics`). Binds captures and paths to vocabulary roles and modifiers; never appearance.
+. Vocabulary — canonical roles with a parent hierarchy and modifiers (`semalume.vocabulary`); the only contract between semantics and themes.
+. Derived streams — syntax stream/lossless CST and semantic token stream (offset, length, line, column, role, modifiers, language), presentation-neutral and serializable per LutaML.
+. Theme resolution — `.slt` theme (`semalume.theme`; base or derived flavor theme with `extends`). Maps role and modifiers to a medium-neutral style expression over the full text property set.
+. Presentation expression — `semalume.presentation` spans with resolved style expressions; medium `neutral`.
+. Formatting — `.smlf` formatting package (`semalume.formatting`); whitespace, indentation, and line breaking over the CST; independent of appearance.
+. Backend projection — HTML+CSS, ANSI, LaTeX, PDF 1.4, DOCX (OOXML WordprocessingML), editor semantic tokens.
+
+== Backend projections
+
+Every backend SHALL consume the same medium-neutral presentation expression (`semalume.presentation`) produced by theme resolution over the semantic token stream. No backend SHALL re-tokenize, re-classify, or reimplement theme resolution.
+
+[cols="1,1,3",options="header"]
+|===
+| Backend | Projection | Key requirement
+| HTML+CSS | Spans with role/modifier classes and scoped CSS emitted at the end | Class names from `media.html.class_prefix`; CSS from resolved styles; scoped to the code container.
+| Word | OOXML WordprocessingML run properties and paragraphs directly | No HTML or CSS round trip; run properties from resolved style.
+| PDF | PDF-specific projection before XSLT/FOP | FO-ready attributes in a PDF-specific intermediate, or a styling-provider plugin delegating to the shared engine; no Java theme reimplementation.
+| LaTeX | Macros from the resolved style expression | No theme logic in the backend.
+| ANSI | SGR codes in 16/256/truecolor modes | Documented subset of properties; deterministic.
+| Editor tokens | LSP legend and relative data | Semantic tokens only; no appearance.
+|===
+
+=== HTML and CSS
+
+The HTML backend SHALL emit spans whose class list is derived from each token's role and modifiers using the theme's `media.html.class_prefix`, and SHALL emit the CSS once, at the end of the document, scoped to the code container (for example under `sourcecode`). CSS declarations SHALL be derived mechanically from the resolved style expression: foreground to `color`, background to `background-color`, underline, overline, and strikethrough to `text-decoration`, superscript and subscript to vertical alignment, and font properties per SML 8. CSS SHALL be deterministic with stable selector order and SHALL NOT leak outside its scope. Highlighting CSS SHALL NOT be written into document XML or a semantic overlay; it exists only in final HTML output.
+
+=== Word
+
+The Word backend SHALL emit OOXML WordprocessingML run properties and paragraphs directly from the presentation expression. It SHALL NOT construct HTML and convert it, parse CSS, or use a browser engine. Unsupported properties SHALL be reported deterministically. Line structure and indentation SHALL preserve the source text exactly.
+
+=== PDF
+
+PDF production in the Metanorma toolchain is a Java pipeline: XML is transformed by XSLT and rendered by FOP in `mn2pdf`. Its legacy highlighting path parses CSS with `Util.parseCSS`, looks up styles by class name, and reads `<source-highlighter-css>` from `<metanorma-extension>`; that path SHALL be retired. The legacy `Util.parseCSS` class lookup, the `<source-highlighter-css>` element, and XSLT style selection by CSS class SHALL NOT be used for Semalume highlighting.
+
+One of two conforming architectures SHALL be used:
+
+. PDF-specific intermediate. The Ruby `isodoc` PDF serializer SHALL resolve the Semalume presentation expression and emit FO-ready style attributes (for example color, background-color, font-family, font-weight, text-decoration, baseline-shift) into a PDF-specific XML intermediate consumed by XSLT/FOP. The intermediate SHALL carry resolved values for Semalume spans; XSLT SHALL NOT select styling by class.
+. Styling-provider plugin. If `mn2pdf` must consume raw XML standalone, it SHALL use a generic styling-provider plugin that delegates to the shared Semalume engine. The Java side SHALL NOT reimplement theme resolution, named-style expansion, or role and modifier precedence; it receives resolved style values from the engine.
+
+Line numbering and callout placement SHALL be derived at the backend from token offsets and line boundaries. They SHALL NOT be baked into the document XML as rendered numbers, gutters, or tables. The PDF backend SHALL emit its deterministic PDF 1.4 projection per SML 8.
+
+=== Other backends
+
+LaTeX, ANSI, and editor-token projections SHALL consume the same presentation expression and SHALL NOT define a second theme resolution; editor tokens carry positions, roles, and modifiers only.
+
+== Allowed and forbidden XML
+
+=== Allowed
+
+A sourcecode block in Metanorma document XML carries plain code text and structure only:
+
+[source,xml]
+----
+<sourcecode id="example-intro" lang="ruby" linenums="true">def greet(name)
+  "Hello, #{name}"
+end</sourcecode>
+----
+
+When an integration emits the optional overlay, it is a separate, presentation-neutral stream document (namespace per RS 3006; the normative model and serialization are SML 6):
+
+[source,xml]
+----
+<?xml version="1.0" encoding="UTF-8"?>
+<semantic-stream xmlns="https://semalume.org/ns/semantic-stream/1.0"
+                 source-ref="example-intro"
+                 source-hash="sha256:0f1e…c9"
+                 language="ruby" entry="main"
+                 grammar-checksum="sha256:…"
+                 semantics-checksum="sha256:…"
+                 vocabulary-version="1.0.0">
+  <token offset="0" length="3" line="1" column="1" role="keyword.declaration"/>
+  <token offset="3" length="1" line="1" column="4" role="whitespace"/>
+  <token offset="4" length="5" line="1" column="5" role="entity.name.function" modifiers="definition"/>
+</semantic-stream>
+----
+
+The allowed overlay carries only source identity, offsets, lengths, line and column, role, modifiers, and language. It has no style, class, color, font, CSS, or HTML.
+
+=== Forbidden
+
+The following document XML is forbidden; it embeds highlighting presentation and SHALL be rejected:
+
+[source,xml]
+----
+<sourcecode lang="ruby" id="example-intro" linenums="true">
+  <table class="rouge-line-table">
+    <tr>
+      <td class="rouge-gutter"><pre class="lineno">1</pre></td>
+      <td class="rouge-code"><pre><span class="k">def</span> <span class="nf">greet</span>(name)</pre></td>
+    </tr>
+  </table>
+</sourcecode>
+<metanorma-extension>
+  <source-highlighter-css>.k { color: #cf222e }</source-highlighter-css>
+</metanorma-extension>
+----
+
+The forbidden example exhibits every legacy pattern: `rouge-line-table`, `rouge-gutter`, and `rouge-code` classes; HTML `<span>` and `<table>` inside sourcecode formatting output (`fmt-sourcecode`); a `<source-highlighter-css>` element inside `<metanorma-extension>`; and CSS text. It SHALL NOT appear in document XML or in any intermediate. Related `rouge-*` and `sl-*` classes and CSS parsing in PDF XSL are likewise forbidden.
+
+== Validation and conformance
+
+An implementation claiming this profile SHALL name SML 12, the edition, the implementation version, the theme checksum, and the semantics and grammar checksums used, and SHALL satisfy every "SHALL" for its claimed roles (document producer, pipeline integration, backend projection, or checker). "SHOULD" deviations SHALL be documented; "MAY" behavior is optional.
+
+=== Conformance classes
+
+A conforming document producer SHALL emit sourcecode blocks with plain text, allowed attributes, and structural callouts and annotations only; SHALL NOT emit any forbidden pattern; SHALL keep theme selection out of document content; and SHALL NOT embed semantic tokens in document XML.
+
+A conforming pipeline integration SHALL derive semantic tokens from text, language, verified semantics package, vocabulary, and entry; SHALL cache by the tuple of source hash, language, grammar checksum, semantics checksum, vocabulary version, and engine major version; SHALL invalidate stale overlays on any change to text, language, or model; and SHALL record theme id, version, and checksum in configuration or receipt.
+
+A conforming backend projection SHALL consume the presentation expression and SHALL NOT re-tokenize or reimplement theme resolution; SHALL emit HTML spans with scoped CSS at the end; SHALL emit Word run properties directly; and for PDF SHALL use the PDF-specific intermediate or the styling-provider plugin, never CSS parsing in XSL.
+
+=== Backend output equivalence
+
+For a sourcecode block and selected theme, each backend's output SHALL be equivalent to the theme-resolved presentation expression: the same token boundaries, role and modifier assignment, and resolved style values mapped to the medium's constructs. HTML+CSS computed style for each span from its class and scoped stylesheet SHALL equal the resolved style; Word run properties and PDF FO-ready attributes SHALL equal the resolved style mapped per SML 8. Unsupported properties SHALL be reported, not silently dropped.
+
+=== Document integration tests
+
+The integration test suite SHALL include Metanorma documents with multiple languages, embedded-language blocks, callouts and annotations, `linenums`, and repeated blocks with distinct ids. For each built document it SHALL assert that: (a) the document XML contains plain code text and allowed attributes only; (b) no forbidden pattern occurs; (c) the HTML output contains the expected spans and scoped CSS; (d) the Word output contains the expected run properties; (e) the PDF contains the expected text; and (f) changing the theme changes rendered output without changing the document XML or semantic streams.
+
+=== Legacy prohibition enforcement
+
+A conformance checker SHALL scan the document XML, intermediate XML, and generated outputs for every forbidden pattern in this profile and SHALL fail the build on any match. The checker SHALL include tests for each forbidden pattern, including `rouge-line-table`, `rouge-gutter`, `rouge-code`, `rouge-*`, `sl-*`, HTML `<span>` and `<table>` in `fmt-sourcecode`, `<source-highlighter-css>` in `<metanorma-extension>`, and CSS parsing in PDF XSL. Enforcement results SHOULD be recorded in the build receipt.

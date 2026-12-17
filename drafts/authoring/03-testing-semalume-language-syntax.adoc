@@ -1,0 +1,243 @@
+= Semalume Authoring Specification 3: Testing Semalume Language Syntax
+:doctype: standard
+:docnumber: SAS 3
+:edition: 1
+:revdate: 2026-12-16
+:copyright-year: 2026
+:language: en
+:status: draft
+
+== Purpose and scope
+
+This specification defines the test strategy for Semalume language syntax
+definitions. It applies to PARG code grammars, `.smls` semantics sources, compiled
+`.parg.json`/`.smls.json` packages, theme packages, and the runtime
+implementations that consume them. A language port is not accepted because a
+single pretty sample renders correctly. It is accepted when its syntax,
+semantics, recovery behavior, embedded-language composition, and cross-runtime
+output are proven by repeatable tests.
+
+Tests exist at several layers. Each layer answers a different question and has
+different failure modes. The suite should make it hard to add a grammar that
+looks plausible but loses source spans, drops comments, misclassifies a
+construct, or behaves differently in another runtime.
+
+== The test pyramid
+
+=== Layer 1: In-file grammar and classification tests
+
+PARG source files can carry executable tests using the language's `accept`,
+`reject`, `capture`, and `shape` declarations. Every public rule should have at
+least one positive and one negative test where the distinction is meaningful.
+Test edge cases such as empty input, empty matches, prefixes, keywords that are
+prefixes of identifiers, adjacent delimiters, escaped delimiters, and invalid
+input.
+
+For classification sources, in-file tests should assert the emitted semantic
+roles and modifiers for small inputs. Tests should assert exact spans, not only
+role names. A role that lands on the wrong bytes is as wrong as no role at all.
+Include tests for fallback behavior, context-qualified bindings, modifier
+combinations, and unbound nodes. If in-file tests are not yet supported for a
+construct, record the gap in the repository issue tracker and provide an
+equivalent corpus test rather than leaving the construct untested.
+
+=== Layer 2: Grammar unit tests in the registry
+
+The registry must contain structural tests for grammar helpers, shared rules,
+tables, and metadata validation. These tests run without loading every runtime.
+They verify that manifests parse, identifiers are unique, aliases do not create
+ambiguous ownership, provenance fields are present, referenced files exist, and
+every grammar defines its required entries. They also validate that every
+`.parg` source has a paired `.smls` source unless an approved pending marker
+exists.
+
+Unit tests should verify the metadata selectors independently from parsing:
+filename globs, MIME types, alias resolution, and deterministic detection hints.
+A language with a detection hint needs tests showing a true positive and at
+least one true negative. Ambiguous detection must be rejected or resolved by
+explicit caller selection.
+
+=== Layer 3: Golden token-stream tests
+
+Golden token-stream tests are the central correctness contract. For each input,
+the test records the canonical token stream: byte offsets, lengths, line and
+column numbers, roles, modifiers, scope paths, embedded-language identity, and
+recovery markers. The test compares the engine output against the golden in a
+format that shows a precise diff. A mismatch must identify the first differing
+token and explain which field drifted.
+
+Goldens should be compact enough to review in pull requests. Include small
+inputs for language features and a smaller number of realistic multi-feature
+files. Do not let a single giant golden make regressions unreviewable. Every
+golden must be paired with the artifact checksum and source hash it was
+generated against so a grammar change cannot silently pass against stale data.
+
+For a legacy migration, golden files may be produced from Rouge or another
+existing tokenizer. Store the exact upstream version and extraction command in
+the corpus metadata. Document every intentional difference and why the Semalume
+semantic stream is correct. Do not blindly rewrite goldens to match the new
+engine when a test fails; investigate whether the grammar, classification, or
+expected semantic mapping is wrong.
+
+=== Layer 4: Corpus and differential conformance tests
+
+The shared corpus in `semalume/grammars` is the cross-runtime contract. Each
+case records the input, language identifier, entry, grammar artifact checksum,
+classification artifact checksum, optional theme checksum, expected token
+stream or canonical token-stream checksum, and tags for recovery or embedded
+languages. A corpus case must fail before parsing if its artifact checksum does
+not match the committed artifact.
+
+Run the same corpus through the Rust engine, Ruby/Magnus runtime, Python/PyO3
+runtime, and TypeScript/wasm runtime. Compare canonical serialized token
+streams byte-for-byte. When a mismatch occurs, report the engine name, case
+name, artifact versions, and the first differing token. A runtime may not
+special-case a grammar or silently normalize a mismatch away.
+
+The corpus should be versioned with a clear update workflow. Adding a language
+feature normally means adding a small input, sealing new artifacts, generating
+the new expected stream with the reference engine, reviewing the diff, and
+updating the freeze checksum. Corpus updates that are not accompanied by a
+reviewable semantic change should be treated as suspicious.
+
+=== Layer 5: Recovery and malformed-input tests
+
+Most highlighting failures happen on code fragments that are incomplete. Every
+language needs malformed-input cases: unterminated strings and comments,
+missing closing delimiters, truncated constructs, invalid escapes, partial
+preprocessor directives, incomplete embedded blocks, and invalid UTF-8 sequences
+where the runtime accepts bytes. For each case, assert that highlighting does
+not raise, that valid prefixes are preserved, and that the uncovered or
+recovered region is explicitly marked.
+
+Recovery tests should distinguish three outcomes: a grammar successfully
+recovers and continues highlighting, a region is marked unparsed or invalid
+while surrounding code remains highlighted, or the entire input is unparsed.
+All three may be legitimate, but the expected behavior must be declared in the
+case. Test that recovery markers do not overlap valid tokens and do not change
+source coordinates.
+
+=== Layer 6: Embedded-language and composition tests
+
+Embedded-language tests must exercise the outer grammar, the nested grammar,
+and the span mapping between them. Include HTML with CSS and JavaScript,
+Markdown code fences, template expressions, SQL or shell inside strings, and
+nested combinations. Verify that inner tokens map back to the original source
+offsets and lines, that language identity and scope nesting are correct, and
+that an inner parse failure does not corrupt the outer token stream.
+
+Add tests for delegation boundaries: empty embedded regions, delimiters inside
+strings, escaped boundaries, deeply nested embeddings, recursion cycles, and
+overly broad trigger rules. A grammar that delegates a whole document to a
+language when only a small region is intended should fail review.
+
+=== Layer 7: Theme and presentation tests
+
+Themes must be tested separately from grammars. For every theme artifact,
+validate schema version and checksum, check that every required semantic role
+has a resolved style, exercise modifier precedence and fallback rules, and
+snapshot generated CSS or style maps. Snapshot tests catch accidental color
+changes, class-name drift, or output ordering instability.
+
+Accessibility tests check contrast ratios, distinguishable role combinations,
+and print/grayscale behavior where the output medium requires it. Themes also
+need security tests if they produce HTML: source text must be escaped, and
+attribute/class injection from malicious input must be impossible. No theme
+test should require changing a grammar or classification source.
+
+== Property, fuzz, and invariant testing
+
+Beyond example-based tests, enforce invariants over generated or fuzzed inputs.
+The most important invariant is total coverage: the union of token, trivia, and
+unparsed spans must equal the input range exactly once, with an explicit policy
+for nested scopes. Additional invariants include monotonic source order, valid
+line/column mapping, no token extending beyond input length, deterministic
+output across repeated runs, and identical output between native and alternate
+runtime paths.
+
+Fuzz the parser and classifiers with truncated, mutated, and random source
+samples. Fuzzing is especially valuable for regex-heavy legacy lexers because
+pathological input can expose performance cliffs or ambiguous states. Any crash,
+hang, or memory-safety failure is a defect. For performance, record benchmark
+receipts for cold artifact load, warm tokenization, large files, recovery, and
+embedded-language parsing, and compare regressions against an agreed threshold.
+
+== CI gates and definition of done
+
+A language definition pull request must pass all applicable gates:
+
+. grammar sources compile and in-file tests pass;
+. grammar and classification lint pass with no unexplained warnings;
+. every `.parg` source has a paired `.smls` source and manifest;
+. compiled packages (`.parg.json`, `.smls.json`) match the DSL source hashes and their checksums agree with corpus references;
+. all runtimes replay the corpus with matching canonical token streams;
+. recovery, embedded-language, and theme fixtures pass;
+. provenance and license metadata validate; and
+. website/registry data generated from manifests is consistent.
+
+A port is complete only when every public language construct has tests, no
+documented limitation is silently ignored, and the ledger marks the language
+with a reviewed status. Tests are part of the language definition, not an
+afterthought added after reviewers approve the happy path.
+
+== Test data management and reproducibility
+
+Test inputs and golden outputs are versioned source assets. Keep them small,
+focused, and licensed for redistribution. When a fixture comes from an
+upstream project, record its source, revision, and license in the corpus
+metadata. Do not paste large third-party files without permission. Prefer
+synthetic examples that isolate a syntax feature, supplemented by a small
+number of realistic corpus files.
+
+Every golden stream records the artifact checksums and the engine/compiler
+version that produced it. Test runners must verify those hashes before
+comparing output. A stale golden should be an immediate error with an explicit
+instruction to rebake, not a mysterious diff. Store the canonical serialization
+function in one shared place so tests, CI, and runtime serializers cannot
+drift in escaping or key ordering.
+
+Randomized and fuzz inputs should be reproducible from a fixed seed recorded
+in the test receipt. When a fuzzer finds a failure, minimize the input and add
+it as a permanent regression case. Keep malformed-input tests alongside normal
+tests; they are not a separate optional suite. Test runners should support
+filtering by language, feature tag, and case name so contributors can iterate
+quickly without ignoring the full gate in CI.
+
+Snapshots must be reviewable. A huge opaque JSON blob that changes wholesale
+after a minor grammar edit defeats review. Break goldens by construct or
+compare token lists with diff-friendly formatting. If a golden file needs to
+change, the pull request should explain the semantic reason and show the
+before/after token diff in the description.
+
+== Performance, concurrency, and security coverage
+
+Correctness tests must be joined by performance and robustness tests because
+highlighting runs on untrusted, arbitrary code snippets in editors and build
+pipelines. Performance tests should measure both cold start—artifact loading
+and verification—and warm tokenization on small, large, and pathological
+inputs. Include deep nesting, very long lines, repeated delimiters, and
+embedded languages. Set budget thresholds relative to a documented baseline
+and publish machine-readable receipts so regressions are visible.
+
+Concurrency tests should exercise multiple tokenizations sharing cached
+artifacts and themes. Runtimes must not mutate shared artifact state or leak
+errors between concurrent calls. If native extensions release the host global
+lock, test that the returned objects remain valid and cannot cause use-after-free
+when converted back to host language values. Fuzz tests should include
+thread-safety smoke cases where the language supports concurrency.
+
+Security tests cover output and input boundaries. Verify that source text and
+metadata are escaped in HTML and CSS contexts, that theme values cannot inject
+arbitrary stylesheet syntax through class or property names, that artifact and
+table paths cannot escape the artifact directory, and that deeply nested or
+recursive embedded-language declarations terminate with a clear diagnostic.
+Malformed UTF-8, null bytes, huge inputs, and malformed JSON artifacts should
+produce typed errors or recovery tokens without panics or unbounded memory
+growth.
+
+Benchmark and fuzz receipts must record the engine build, artifact checksums,
+host platform, and input seed. Do not compare numbers across unrelated
+machines and present them as a regression gate without a same-runner baseline.
+A failing security or crash test is never waived to finish a batch; fix the
+grammar or runtime, add the minimized case to the corpus, and record the
+resolution in the review.

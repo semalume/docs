@@ -1,0 +1,256 @@
+= Semalume Authoring Specification 7: Embedded Languages and Incremental Highlighting
+:doctype: standard
+:docnumber: SAS 7
+:edition: 1
+:revdate: 2026-12-16
+:copyright-year: 2026
+:language: en
+:status: draft
+
+== Purpose and scope
+
+Code rarely exists as one isolated language. HTML contains CSS and JavaScript;
+Markdown contains fenced code; templates contain expressions, control
+statements, and sometimes SQL or shell; string literals in one language contain
+another language or an expression grammar. This specification defines how
+Semalume represents embedded languages and how grammar authors and runtime
+implementers should design, compose, and test them. It also specifies the
+contract for incremental highlighting so editor integrations can update token
+streams without re-tokenizing an entire document after every edit.
+
+Embedded-language support is a composition feature, not a bag of regular
+expression hacks. An outer grammar identifies a bounded region and delegates
+that region to a named inner language. The inner language has its own PARG
+grammar package and `.smls` semantics package. The runtime merges
+inner token streams into the outer stream with exact source-coordinate mapping
+and deterministic ordering.
+
+== Declaring embedded regions
+
+Embedded regions exist at two levels. Syntactically, the outer grammar must
+define the delimiters or structure that bounds the embedded content. For a
+HTML script element, for example, the grammar must recognize the opening tag,
+attributes, the body region, and the closing tag boundary. For a Markdown
+fenced block, the grammar must recognize fence markers, optional info strings,
+content boundaries, and closing conditions. The grammar's job is to make the
+embedded span unambiguous and to preserve spans for the surrounding syntax.
+
+Semantically, the `.smls` source declares delegation from an outer rule,
+capture path, or trigger context to another grammar and entry. A delegation
+declaration names the nested grammar artifact or language identity, the entry
+rule, the outer trigger/path, and any scope boundary or language identifier
+metadata. The compiler validates that the trigger path exists in the paired
+grammar and that the nested grammar reference resolves. Declarations must be
+deterministic and free of host-language callbacks.
+
+Avoid over-broad triggers. A declaration that treats every string literal as
+shell, or every attribute as JavaScript, creates false-positive parses and
+unstable spans. Prefer narrow constructs: language-qualified fences, known
+script/style elements, documented template delimiters, or explicit info
+strings. When a language chooses embedded behavior dynamically based on content
+or attribute values, represent the finite choices in grammar/table/context
+rules and document the selection rule. If no bounded deterministic choice
+exists, use a plain outer role and leave the content unparsed rather than
+guessing.
+
+Recursion needs an explicit policy. An embedded language may itself embed
+another language or reference the same grammar. Semalume runtimes must guard
+against direct or indirect cycles using a depth limit or cycle stack keyed by
+language and span. Validation should reject self-embedding triggers that can
+recurse on the same bytes without consuming input. Depth and size limits must
+be documented and deterministic, and exceeding a limit must produce a clear
+diagnostic and an explicit unparsed/recovered classification for the
+unprocessed region rather than a crash or stack overflow.
+
+== Coordinate mapping and nested scopes
+
+Every inner token must map back to the original source. The nested parse
+operates on a slice of the outer source, but consumers expect absolute byte
+offsets and line/column positions in the original document. The runtime must
+carry the base offset and starting line context into the nested tokenizer, and
+it must convert inner spans without changing UTF-8 byte counts or line-ending
+behavior. Spans from nested tokens must not escape the outer region or overlap
+the outer delimiters incorrectly.
+
+The merged token stream must have a clear ordering and nesting rule. Outer
+tokens for delimiters and wrapper syntax remain in the parent stream. Inner
+tokens appear as children of the embedded region in source order, tagged with
+the nested language identity and a scope path that records composition. If the
+flat wire representation is a sequence rather than a nested tree, define how
+scope boundaries are represented so consumers can reconstruct nesting
+unambiguously. Include edge cases: empty embedded content, content with leading
+or trailing whitespace, CRLF line endings, multi-byte characters before the
+embedded span, and closing delimiters inside nested strings/comments.
+
+Errors are partitioned. A syntax failure in the inner language must not erase
+the outer tokens that surround the embedded region. The outer grammar may still
+succeed in recognizing the container; inner recovery produces partial inner
+tokens plus diagnostics. If the outer delimiters themselves are incomplete, the
+outer grammar's recovery policy applies and an unparsed span may cover the
+remainder. Test every combination of outer-valid/inner-invalid,
+outer-invalid/inner-valid, and both-invalid.
+
+== Composition with themes and roles
+
+The semantic stream must preserve both outer and inner classifications. An HTML
+script tag's tag names and attributes carry markup roles from the HTML
+classification source; the body's JavaScript tokens carry JavaScript roles from
+the nested grammar. The theme applies one role vocabulary across the merged
+stream. The scope path or language metadata can be used by selectors when a
+language wants distinct styling, but themes should remain predominantly
+role-driven.
+
+Avoid leaking wrapper roles into inner tokens. An outer rule that classifies a
+container as `string` should not paint an embedded expression as a plain string
+if the delegation explicitly replaces or refines that region. Define whether
+delegation overrides, refines, or merges with ancestor roles and implement that
+precedence consistently. The classification artifact schema and runtime must
+agree on the rule; do not have one runtime drop the outer scope while another
+duplicates tokens.
+
+Themes and serializers should be able to render embedded regions without
+special-casing languages. If a consumer needs nested-language-specific styling,
+it should express that through role modifiers, namespaced roles, or theme
+selectors over language-aware metadata. Presentation must remain replaceable:
+changing a theme must not change which spans belong to which language.
+
+== Incremental highlighting contract
+
+Editor and live-preview consumers need to update token streams after edits
+without paying full-document cost on every keystroke. Incremental highlighting
+is an optimization layer over the same semantics. It must never change the
+canonical token stream: an incremental result for a document must equal a full
+re-tokenization of the same final text, including recovery markers, embedded
+regions, and theme resolution.
+
+Define an edit representation with start offset, removed length, inserted text,
+and enough old/new line information to map unchanged ranges. The runtime may
+cache parsed artifacts, grammar/tree state, token streams, and theme style maps.
+Caches are keyed by content/artifact checksums and language/theme versions.
+Invalidation must reach all dependent regions: a changed delimiter can alter
+the extent of a string, comment, heredoc, or embedded block far ahead of the
+edit point.
+
+A practical incremental strategy tracks stable boundaries and re-parses from
+the nearest safe synchronization point. For languages with regex-state or
+nesting complexity, a conservative approach that re-tokenizes a bounded
+window and expands until the boundary is proven stable is preferable to an
+aggressive optimization that produces wrong spans. Embedded regions require
+their own boundary tracking and offset mapping; an outer edit that changes the
+document length shifts all inner spans, and an edit inside an embedded region
+must not force recomputation of unrelated outer regions unless the boundary
+changed.
+
+The incremental API should expose at least full tokenization and incremental
+tokenization with edit events, plus a way to force a full refresh for
+diagnostics and version changes. The result must include the same diagnostics
+and artifact metadata as the full path. If an incremental path cannot establish
+safety, it must fall back to a full re-tokenization and report that fact in
+the performance receipt, not silently return stale tokens.
+
+== Testing embedded and incremental behavior
+
+Embedded-language tests must be part of the shared corpus and every runtime's
+suite. For each fixture, assert outer tokens, inner tokens, absolute spans,
+line/column values, language identity, scope nesting, and diagnostics. Compare
+canonical streams across runtimes. Include malformed inner code, malformed outer
+code, multiple embedded regions in one file, adjacent and nested regions,
+terminator-like text inside inner strings/comments, and recursion/depth-limit
+cases.
+
+Incremental tests should replay an edit script and compare the incremental
+result after every step with a fresh full tokenization. Use random edit
+scripts over representative documents to catch stale-cache bugs. Test edits that
+insert or delete delimiters, change line endings, alter embedded-language
+selectors, change artifact/theme versions, and cross multi-byte character
+boundaries. Include performance assertions so an incremental path that always
+falls back to full parsing is visible, while keeping correctness as the primary
+gate.
+
+== Authoring checklist
+
+Before shipping embedded-language support for a language, verify that every
+grammar boundary is explicit, delegation declarations are narrow and validated,
+span mapping is exact for UTF-8 and line endings, cycles and depth limits are
+deterministic, outer and inner recovery are isolated, theme resolution handles
+the merged stream, and tests cover valid, invalid, empty, nested, and
+incremental cases. Incremental support is complete only when random edit
+sequences produce streams identical to full tokenization on every runtime.
+
+== Worked composition patterns
+
+An HTML document is the canonical multi-language example. The HTML grammar
+recognizes tags, attributes, comments, doctype, entities, and the content
+region of script and style elements. The classification source binds tag and
+attribute components to markup roles and declares embedded delegation for the
+body of script/style elements to the JavaScript/CSS grammars. The nested
+tokenizer runs on the body slice, maps offsets back to the document, and the
+merged stream contains HTML tokens for the wrapper and JavaScript/CSS tokens
+for the content. A malformed JavaScript body still leaves the surrounding HTML
+tokens intact and reports inner recovery diagnostics.
+
+For Markdown, fenced code blocks carry an optional language info string.
+The grammar must recognize the opening fence, info string, optional attributes
+if supported, body boundaries, and closing fence. Delegation is selected from
+the info string when it matches a known language; unknown or absent language
+names keep the block body as plain text or explicit unparsed content. If the
+fence is unterminated, the outer recovery rule defines whether the remainder is
+an unclosed fence body or unparsed content, and tests lock that behavior.
+
+For template languages, delimiters switch between literal output and embedded
+expressions or statements. Model the literal chunks as template text and
+delegate each expression/statement region to the appropriate expression or
+host-language grammar. Handle whitespace-trimming markers, escaped delimiters,
+comments inside templates, and nested delimiters. The outer template grammar
+must not let a delimiter inside an embedded string prematurely close the
+embedded region; that boundary belongs to the embedded grammar.
+
+For SQL embedded in string literals or configuration values, the trigger is
+typically a named placeholder, function call, or explicit language marker.
+Do not embed SQL in every string. When the grammar exposes a specific construct
+or classification context that signals SQL, delegate only that span. If the
+language has no structural marker, leave the string as a string and document
+the limitation rather than guessing.
+
+== Diagnostics, limits, and failure isolation
+
+Embedded parsing must return structured diagnostics at multiple scopes: the
+outer span and enclosing construct, the delegation declaration that fired, the
+nested language and entry, inner diagnostics with mapped source positions, and
+any depth/size limit that was hit. Callers should be able to distinguish
+"inner code failed" from "the outer language never delegated this region".
+Diagnostic ordering must be deterministic, and a nested diagnostic must not
+lose its original inner coordinates.
+
+Set explicit limits for maximum nesting depth, maximum embedded regions per
+document, maximum input size for a nested parse, and recursive delegation
+cycles. Depending on runtime policy, exceeding a limit may classify the
+remaining region as unparsed, mark it with a limit-reached diagnostic, or fail
+the high-level call with a recoverable error; in all cases the behavior must
+be documented and tested. Never allow an attacker-controlled input to trigger
+an unbounded recursive parser or allocator exhaustion.
+
+Error isolation is essential for document builds. A malformed embedded block
+should degrade only its own span unless the outer grammar cannot determine the
+region boundary. A build pipeline that processes hundreds of code blocks must
+receive partial token streams and actionable diagnostics instead of aborting
+the whole document. Recovery spans from outer and inner languages must be
+mergeable without overlapping or losing source text.
+
+== Composition performance
+
+Composition multiplies parser invocations when a document contains many
+embedded regions. Runtimes should cache loaded artifact pairs per language,
+reuse parse contexts where safe, and avoid re-reading artifact JSON for every
+region. For a large document, expose metrics for number of nested parses,
+total parsed bytes, cache hits, and per-language time. Guard against a grammar
+that delegates every identifier or every whitespace run to a nested parser,
+which can turn highlighting into a denial-of-service pattern.
+
+Respect size thresholds for delegation: small embedded regions can be parsed
+inline, while huge generated minified script/style bodies may require a
+documented bounded mode that still preserves valid outer spans. Any limit must
+be deterministic and reflected in the token stream through scope/limit metadata
+or an explicit diagnostic. The same input must produce the same decision on
+every runtime, so limits belong in shared runtime configuration and the
+conformance corpus, not in host-specific defaults.

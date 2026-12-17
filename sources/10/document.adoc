@@ -1,0 +1,225 @@
+= SML 10: Semalume protocols: LSP 3.18/3.19 and the Semalume Model Protocol (SMP)
+:docnumber: 10
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: Semalume protocols: LSP 3.18/3.19 and the Semalume Model Protocol (SMP)
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the model-driven syntax highlighting platform. It specifies the Semalume language-server protocols: the LSP 3.18 adapter with capability-gated 3.19 extensions, and the native Semalume Model Protocol (SMP).
+
+== Introduction
+
+Semalume exposes one model engine through two protocol surfaces: the Language Server Protocol (LSP) adapter, which serves editors over JSON-RPC with `Content-Length` framing on stdio, and the native Semalume Model Protocol (SMP), which uses newline-delimited JSON-RPC 2.0 on stdio for CLIs, wasm, and agents. Both adapters are thin projections of the same model queries -- token streams, semantic tokens, concrete syntax trees, formatting edits, diagnostics, and the compiled model graph -- and contain no language-specific logic. LSP is a lossy projection of the model; SMP exposes the model queries and state transitions directly.
+
+The LSP baseline is 3.18, with 3.19 features released only through client-requested capability gates. SMP carries its own version (`1.0.0`) and capability object, adding model-graph queries, document lifecycle, diff and change events, subscriptions, transactional batches, cancellation, and content-addressed invalidation. Both protocols carry semantic data only: protocol tokens contain roles, modifiers, and languages, never appearance.
+
+== Scope
+
+This document specifies the LSP adapter -- framing, capability negotiation, position encodings, incremental document synchronization, semantic tokens, push and pull diagnostics, navigation and editing features, formatting, cancellation, errors, and capability-gated LSP 3.19 extensions -- and the SMP adapter: NDJSON transport, versioning, model queries and invalidation, document lifecycle, token and CST queries, diagnostics, hover, symbols, formatting, diff, subscriptions and events, transactional batches, cancellation, result shapes, and error codes. It also defines protocol-to-model mapping, the prohibition on appearance in protocol tokens, deterministic ordering, and conformance.
+
+It does not restate the stream models (SML 6, SML 7), presentation (SML 8), formatting (SML 4), vocabulary (SML 5), grammar recognition (PN 1, PN 2), or model declaration and serialization syntax (RS 3001, RS 3006, RS 3010).
+
+== Normative references
+
+* PN 1 -- PARG, the Parsanol grammar language
+* PN 2 -- The PARG artifact format
+* RS 3001 -- LutaML Language
+* RS 3006 -- XML Namespaces
+* RS 3010 -- LML declarations
+* SML 4 -- The Semalume formatting language (`.smlf`) and `semalume.formatting` package
+* SML 5 -- Semalume vocabulary, roles, and modifiers
+* SML 6 -- The Semalume semantic stream model and serialization
+* SML 7 -- The Semalume syntax stream, lossless CST, incremental model, and diagnostics
+* SML 8 -- The Semalume presentation model and media projections
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY, and OPTIONAL are to be interpreted as described in BCP 14 (RFC 2119 and RFC 8174) when, and only when, they appear in all capitals.
+
+== Terms and definitions
+
+LSP adapter:: The server serving LSP 3.18 over JSON-RPC with `Content-Length` framing on stdio; LSP 3.19 extensions are gated by client capability.
+SMP:: The Semalume Model Protocol: newline-delimited JSON-RPC 2.0 over stdio exposing model graph queries, document lifecycle, tokens, CST queries, diff, subscriptions, and transactional batches.
+request:: A JSON-RPC message with an `id`, answered by one result or error; a notification has no `id` and no response.
+position encoding:: `utf-8`, `utf-16`, or `utf-32`, the unit of line-relative character positions and token lengths, negotiated or requested per connection.
+semantic token legend:: The ordered `tokenTypes` (16 entries) and `tokenModifiers` (11 entries) lists that define numeric semantic-token encoding.
+relative encoding:: The 5-integer tuple `[deltaLine, deltaStartCharacter, length, tokenType, tokenModifiers]` defined by the legend.
+result id:: The first sixteen hex digits of the input SHA-256 hash plus `:` and the encoding name.
+
+== Protocol architecture and model mapping
+
+Both adapters sit over one incremental engine and semantic-token encoder. Every response is a projection of model queries; no adapter contains language-specific parsing, classification, or formatting logic.
+
+Protocol values map to model fields as follows:
+
+* token objects carry `offset`, `length`, `text`, `role`, `modifiers`, and `language` -- never colour, font, class, or presentation data;
+* semantic tokens are relative-encoded 5-tuples over the same line-local segments and legend as SML 8; the legend is a semantic-to-protocol map, not a style map;
+* diagnostics are the stream diagnostics (`code`, `severity`, `message`, source position), projected to LSP ranges or SMP offsets;
+* formatting edits are SML 4 text edits, projected to LSP `TextEdit` ranges or SMP byte edits;
+* CST results are the lossless SML 7 tree (node ids, kinds, paths, spans, roles, modifiers, trivia, recovery, language).
+
+Serialization shapes follow the models and their LutaML declarations (RS 3001, RS 3010) and are not restated here.
+
+[[lsp-section]]
+== The Semalume Language Server (LSP 3.18)
+
+=== Transport, framing, and lifecycle
+
+Messages are JSON-RPC 2.0 on stdio, framed by a `Content-Length: N` header, a blank line, and an N-byte UTF-8 JSON body. The reader collects header lines until the blank line and reads exactly N bytes. Responses echo the request `id`; notifications carry none. The lifecycle is `initialize` (request), `initialized` (no-op), `shutdown` (result null), and `exit` (ends the loop). `$/setTrace` and workspace configuration and file-watch notifications are accepted and ignored. Unknown request methods return `-32601`; notifications without an `id` produce no response.
+
+=== Initialization and capability negotiation
+
+`initialize` reads `capabilities.general.positionEncodings` and selects the first recognised encoding (`utf-8`, `utf-16`, `utf-32`); default `utf-16`. It reports the selection as `positionEncoding`, which governs every later position and length conversion. `serverInfo` is `semalume-rs` with the package version.
+
+The server advertises: `textDocumentSync` `{openClose: true, change: 2, save: {includeText: false}}`; `semanticTokensProvider` with the legend (16 token types, 11 token modifiers), `full: {delta: true}`, `range: true`; `diagnosticProvider` `{identifier: "semalume", interFileDependencies: false, workspaceDiagnostics: true}`; `hoverProvider`, `definitionProvider`, `declarationProvider`, `typeDefinitionProvider`, `implementationProvider`; `completionProvider` `{resolveProvider: true, triggerCharacters: [".", ":", "\"", "'", "("]}`; `referencesProvider`, `documentHighlightProvider`, `documentSymbolProvider`, `workspaceSymbolProvider`; `renameProvider` `{prepareProvider: true}`; `foldingRangeProvider`, `selectionRangeProvider`; `inlayHintProvider` `{resolveProvider: true}`; `codeActionProvider` `{codeActionKinds: ["quickfix", "source.fixAll.semalume"], resolveProvider: true}`; `documentLinkProvider`, `codeLensProvider` `{resolveProvider: true}`; `documentFormattingProvider`, `documentRangeFormattingProvider`; `documentOnTypeFormattingProvider` `{firstTriggerCharacter: "\n", moreTriggerCharacter: ["}", "]", ")", ";"]}`; `callHierarchyProvider: false`.
+
+=== Position encodings
+
+Every position, range, edit, and semantic-token length uses the negotiated encoding: UTF-8 bytes, UTF-16 code units, or UTF-32 scalar values (an astral character measures 4, 2, and 1). The shared line index treats `\n` as the terminator and keeps `\r` in the previous line; positions inside a multi-unit character clamp to its start, past a line end to line end, and beyond the document to end of file.
+
+=== Document synchronization
+
+`textDocument/didOpen` stores the document (version defaults to 1) and pushes `textDocument/publishDiagnostics`. `textDocument/didChange` applies each `contentChanges` entry sequentially: a ranged change converts its range under the negotiated encoding against current text and splices the new text; an entry without a range replaces the whole text. The accumulated changes go to the incremental engine with the document version (default 0), then diagnostics are pushed again. `textDocument/didSave` re-publishes diagnostics. `textDocument/didClose` closes the document, clears its semantic-token cache, removes it from the open list, and publishes empty diagnostics.
+
+=== Semantic tokens
+
+Data is the relative-encoded array of 5-tuples (a multiple of five) under the fixed legend and the negotiated encoding. `textDocument/semanticTokens/full` returns `{resultId, data}`, where the result id is as defined in the terms; the server caches `(resultId, data)` per document. `textDocument/semanticTokens/full/delta` with `previousResultId` returns `{resultId, edits}` (the minimal delta) when the cached id matches, and full `{resultId, data}` otherwise; the cache is updated. `textDocument/semanticTokens/range` returns `{data}` for overlapping segments. Engine failures respond `-32602`. Multi-line tokens are split into line-local segments, with lengths in encoding units.
+
+=== Diagnostics: push and pull
+
+The LSP diagnostic form is `{range, severity, code, source, message, data:{offset}}`: `range` is zero-width at the diagnostic offset, `severity` is 1 for errors and 2 otherwise, and `source` is `semalume`. Push diagnostics are delivered as `textDocument/publishDiagnostics` notifications after open, change, save, and close. Pull diagnostics: `textDocument/diagnostic` returns `{kind: "full", resultId: <textHash>, items}`; `workspace/diagnostic` returns `{items}` with `{uri, version, kind: "full", items}` for each open document with non-empty diagnostics.
+
+=== Hover, completion, navigation, and symbols
+
+*Hover.* `textDocument/hover` finds the token at the offset and returns markdown contents with the token text in a code block, `Semalume role: **role**` with modifiers and (when present) the embedded language, plus the token `range`; no token yields null.
+
+*Completion.* `textDocument/completion` returns `{isIncomplete: false, items}`: every vocabulary role (kind 14, detail `semalume role`, data `{role, kind: "role"}`) and alphanumeric document words from the token stream (kind 1, detail the role, data `{word, role, kind: "word"}`), sorted and deduplicated. `completionItem/resolve` adds markdown documentation for the role.
+
+*Navigation.* `textDocument/definition`, `declaration`, `typeDefinition`, and `implementation` find occurrences of the token text; declaration/definition occurrences are preferred, otherwise all occurrences are returned; no token yields null. `textDocument/references` returns occurrences, excluding declarations when `context.includeDeclaration` is false (default true). `textDocument/documentHighlight` returns occurrences with kind 3 for declarations and 2 otherwise. `textDocument/prepareRename` returns `{range, placeholder}` (null if none); `textDocument/rename` returns `{changes: {uri: [{range, newText}]}}` replacing every occurrence.
+
+*Symbols.* `textDocument/documentSymbol` returns `{name, kind, range, selectionRange, detail, children: []}` for tokens that are declarations or definitions or whose role starts with `entity.name`; kinds map from the role (`function`/`method` 12, `class`/`struct` 5, `namespace`/`module` 3, `constant` 14, `type` 23, `property`/`label` 7, otherwise 13). `workspace/symbol` searches sorted open documents for declaration or entity-name tokens matching the query case-insensitively, returning `{name, kind, location}`.
+
+=== Folding, selection, inlay hints, code actions, links, and lenses
+
+Folding ranges come from balanced delimiter pairs of the formatting model and from multi-line tokens; comment tokens get kind `comment`, others `region`, sorted by line. Selection ranges nest the token span, line span, enclosing balanced group, and whole document through `parent`. Inlay hints are placed at the end of symbol tokens as `{position, label: ": <role>", kind: 1, paddingLeft: true, data}`; `inlayHint/resolve`, `codeAction/resolve`, and `documentLink/resolve` return the item unchanged. `textDocument/codeAction` returns a preferred `source.fixAll.semalume` action with document-format edits when formatting would change the document, and a `quickfix` per error diagnostic with a `semalume.showDiagnostic` command. Document links scan token text for `http://` and `https://` targets. Code lenses are emitted for symbol tokens with data `{uri, offset, role}`; `codeLens/resolve` adds command `semalume.showRole` titled `Semalume role: <role>` with arguments `[uri, offset]`.
+
+=== Formatting, cancellation, and errors
+
+`textDocument/formatting` returns document-format edits; when options include `insertSpaces: true`, `tabSize` sets the indentation width. `textDocument/rangeFormatting` formats the range, `textDocument/rangesFormatting` formats each range and concatenates edits, and `textDocument/onTypeFormatting` formats only when `ch` is a trigger character (a non-trigger returns no edits). Ranges use the negotiated encoding.
+
+`$/cancelRequest` records the cancelled `id`; a request with that `id` then receives error `-32800` (`RequestCancelled`) without processing. Unknown request methods return `-32601`; semantic-token engine failures return `-32602`.
+
+=== LSP 3.19 capability-gated extensions
+
+The gate is on when `capabilities.experimental.semalume.lsp319` is true or `initializationOptions.lspVersion` starts with `3.19`. When on, the server advertises `experimental.semalume.lsp319` with `semanticTokensLanguageMetadata`, `augmentedSemanticTokens`, and `multiRangeFormatting` true, and serves `semalume/experimental/augmentedSemanticTokens`, returning `{tokens}` of `{line, start, length, tokenType, modifiers, language}`. When off, no `experimental` capability is advertised and the method is not served (it returns method-not-found).
+
+=== LSP conformance suite
+
+`grammars/tools/lsp_conformance.rb` runs 72 checks against the release binary over stdio on two connections. The UTF-16 connection covers initialize and capabilities, sync, push and pull diagnostics, semantic tokens full/delta/range, hover, completion, navigation, symbols, folding, selection, inlay hints, code actions, links, lenses, formatting, cancellation, and invalid requests; the UTF-32 connection requests the 3.19 gate and checks capability advertisement and augmented semantic tokens with astral lengths. It writes a `semalume.lsp-conformance-receipt` (`lsp_target` `3.18`, `lsp319_gated` true) to `grammars/receipts/lsp-conformance.json`.
+
+[[smp-section]]
+== The Semalume Model Protocol (SMP)
+
+=== Transport, versioning, and initialization
+
+SMP is newline-delimited JSON-RPC 2.0 on stdio: one message per line, blank lines skipped, and malformed JSON answered with error `-32700` and `id` null. Responses are single-line JSON followed by a newline, flushed after each message. Requests carry an `id` and receive a result or error; notifications whose method starts with `smp/` mutate state and emit pending events; other notifications are ignored; a message with an `id` but no method receives `-32600`.
+
+The protocol version is `1.0.0`. `smp/initialize` returns `protocol` `"smp"`, `protocolVersion` `"1.0.0"`, `transport` `"stdio-ndjson"`, `language`, and `entry`; capabilities `documents: ["open","change","close"]`, `incremental: true`, `cst: true`, `tokens: true`, `semanticTokens: ["full","range","delta"]`, `diagnostics: true`, `hover: true`, `symbols: true`, `formatting: ["full","range","on-type"]`, `presentation` `{media: ["neutral","html","css","ansi","latex","pdf","docx","editor"], theme, profile}`, `batch: true`, `transactions: true`, `subscribe: true`, `diff: true`, `modelGraph: true`, `invalidation: true`, `positionEncodings: ["utf-8","utf-16","utf-32"]`; and limits `maxEmbeddedDepth` 4 and `historyVersions` 16.
+
+=== Method surface
+
+[cols="2,3,3",options="header"]
+|===
+| Method | Principal params | Result
+| `smp/initialize` | none | protocol, version, transport, language, entry, capabilities, limits
+| `smp/model` | none | `semalume.model-graph` (artifact, theme, profile, vocabularyVersion, formattingModel, revision, documents, dependencies)
+| `smp/queries` | none | revision, entries, documents, stats
+| `smp/invalidate` | reason | revision, invalidated
+| `smp/open` | uri, text, version | uri, version, textHash, revision, mode, tokens, diagnostics
+| `smp/change` | uri, version, changes, encoding | change result plus semanticTokens `{encoding, resultId, edits}`
+| `smp/close` | uri | uri, closed
+| `smp/tokens` | uri, range, encoding | tokens, diagnostics, semantic `{encoding, data, resultId}`
+| `smp/semanticTokens` | uri, mode, range, previous, encoding | mode, encoding, data, resultId, or edits
+| `smp/cst` | uri, query (info, nodeAt, leaves, nodes), offset | CST info, node, leaves, or nodes
+| `smp/diagnostics` | uri | uri, diagnostics
+| `smp/hover` | uri, offset | token, markdown (or null)
+| `smp/symbols` | uri | uri, symbols
+| `smp/format` | uri, mode, start, end, offset, typed | uri, mode, edits, formatted
+| `smp/diff` | uri, encoding, fromVersion, toVersion, fromText | fromHash, toHash, span, changed flags, semanticTokenEdits
+| `smp/subscribe`, `smp/unsubscribe` | events / subscription | subscription, events / removed
+| `smp/cancel` | id | id, cancelled
+| `smp/batch` | requests, transaction | transaction, committed, results
+| `smp/shutdown` | none | shutdown
+|===
+
+=== Model graph queries and invalidation
+
+`smp/model` returns `semalume.model-graph` (`schema_version` `1.0.0`) with `language`; `artifact` (`language`, `vocabularyVersion`, `grammar` `{file, entry, checksum, sourceHash}`, `bindings` count, `embedded` count, `defaults`); `theme` `{id, version, checksum}` or null; `profile` `{id, checksum}` or null; `vocabularyVersion`; `formattingModel`; `revision`; `documents` (the `smp/queries` view); and `dependencies`: `tokens` on `grammar.checksum`, `classification.checksum`, `entry`, `textHash`; `cst` on `tokens`, `grammar.sourceHash`; `semanticTokens` on `tokens`, `vocabulary.version`, `encoding`; `presentation` on `tokens`, `theme.checksum`, `profile.checksum`, `vocabulary.version`; `formatEdits` on `tokens`, `formattingModel`, `options`.
+
+`smp/queries` returns `{revision, entries, documents, stats}`. `smp/invalidate` bumps the revision, clears the content-addressed memo (keyed by language, entry, and text hash), marks snapshots stale, and drops cached CSTs; it returns `{revision, invalidated: true}`. Afterwards `smp/queries` reports zero entries and queries re-derive their results.
+
+=== Document lifecycle, tokens, and semantic tokens
+
+`smp/open` requires `uri` (`text` defaults to empty, `version` to 1) and returns `{uri, version, textHash, revision, mode: "full", tokens (count), diagnostics}` where each diagnostic is `{code, severity, message, offset, line, column}`. `smp/close` returns `{uri, closed}`.
+
+`smp/change` requires `uri` and `changes` of `{start, end, text}` byte edits (`version` default 2, `encoding` default `utf-16`). It computes the semantic-token delta before and after the change and returns `semanticTokens: {encoding, resultId, edits}` plus `version`, `textHash`, `revision`, `mode` (`incremental`, `full-fallback`, or `memo-hit`), token count, and diagnostics. An unknown document returns `-32001`.
+
+`smp/tokens` requires `uri` and returns `{uri, textHash, tokens, diagnostics, semantic}`; tokens are `{offset, length, text, role, modifiers, language}`. With `range` (`start`, `end` byte offsets) tokens are filtered to overlapping spans and `semantic.data` is range-encoded; otherwise it is full data. `semantic` is `{encoding, data, resultId}`. `smp/semanticTokens` selects the mode: `full` returns `{mode, encoding, resultId, data}`; `range` (using `/range/start` and `/range/end`) returns `{mode, encoding, data}`; `delta` (using a `previous` data array) returns `{mode, encoding, resultId, edits}`.
+
+=== CST queries, diagnostics, hover, symbols, and formatting
+
+`smp/cst` requires `uri` and takes `query` (default `info`): `info` returns `{kind: "semalume.cst-info", schema_version: "1.0.0", uri, textHash, complete, root, nodeCount, leafCount, reconstructs, nodeKinds}` with sorted unique node kinds; `nodeAt` with `offset` returns `{node, text, ancestors: []}`, or `{node: null}`; `leaves` returns `{textHash, leaves}` with `{id, kind, start, end, role, modifiers, trivia, recovery, language}`; `nodes` returns `{textHash, root, nodes}`. The tree is the lossless CST of SML 7.
+
+`smp/diagnostics` returns `{uri, diagnostics}`. `smp/hover` takes a byte `offset` and returns the covering token with a markdown description (token text, role, modifiers, language) or null. `smp/symbols` returns `{uri, symbols}` for `entity.name` tokens or those carrying `declaration`/`definition`, each `{name, role, modifiers, offset, length, kind}` with `kind` the semantic token type name. `smp/format` selects `full`, `range` (`start`, `end`), or `on-type` (`offset`, `typed`) and returns `{uri, mode, edits, formatted}` with edits `{start, end, newText}`.
+
+=== Diff, subscriptions, and transactions
+
+`smp/diff` compares the document with history versions (`fromVersion`, `toVersion`; the last 16 versions are retained) or with `fromText`; defaults are the earliest history entry and the current text. It returns `{uri, encoding, fromHash, toHash, span: {start, oldEnd, newEnd}, textChanged, tokenStreamChanged, semanticTokenEdits}`; the span is the common-prefix/common-suffix edit span and `semanticTokenEdits` is the semantic-token delta. An unknown version returns `-32002`.
+
+`smp/subscribe` takes `events` (default `["change"]`) and returns `{subscription: "sub-N", events}` with N from 1. While a subscription listening for `change` or `document` is active, `smp/open` and `smp/change` append `smp/event` notifications after the response: `{subscription, event: "change", seq, data}` with a monotonic `seq` and `data` `{uri, version, textHash, revision, tokens, diagnostics, mode}`. `smp/unsubscribe` returns `{subscription, removed}`.
+
+`smp/batch` takes `requests` (`{id, method, params}`) and `transaction` (default false). Non-transactional batches run in order and return `{transaction: false, committed: <no failures>, results}` with `{id, ok: true, result}` or `{id, ok: false, error}` per request. A transactional batch snapshots every document named by an inner `params.uri`, stops at the first failure, restores snapshots (dropping documents that did not exist), and returns `{transaction: true, committed: false, results}`; on success it returns `{transaction: true, committed: true, results}`.
+
+=== Cancellation, errors, and shutdown
+
+`smp/cancel` with an `id` records it and returns `{id, cancelled: true}`; without one it returns `{cancelled: false}`. `smp/shutdown` returns `{shutdown: true}` and the server stops after its responses.
+
+[cols="1,3",options="header"]
+|===
+| Code | Meaning
+| `-32700` | Parse error (malformed JSON line, id null)
+| `-32600` | Invalid request (no method, with id)
+| `-32601` | Method not found
+| `-32602` | Invalid params (missing uri or changes, unsupported encoding, malformed change)
+| `-32000` | Engine error (open/change, tokenization, CST, formatting)
+| `-32001` | Unknown document
+| `-32002` | Unknown version (diff)
+|===
+
+=== SMP conformance suite
+
+`grammars/tools/smp_conformance.rb` runs 39 checks over the NDJSON transport against the release binary with a JSON language artifact, vocabulary, a derived theme, and a formatting model. They cover initialization protocol and capabilities, position encodings, model graph and dependencies, derived theme identity, open, tokens, range, CST queries, hover, symbols, diagnostics, semantic tokens full/delta/range, change and diff, formatting in all three modes, subscribe and push events, transactional rollback, invalidation and memo clearing, cancellation, unknown-method and unknown-document errors, and shutdown. It writes a `semalume.smp-conformance-receipt` (`protocol` `smp`, `protocol_version` `1.0.0`) to `grammars/receipts/smp-conformance.json`.
+
+== Boundary and determinism rules
+
+. Protocol tokens MUST NOT contain appearance data: token values carry offset, length, text, role, modifiers, and language only; the legend maps roles to token types, not styles.
+. Both adapters MUST derive every response from shared model queries.
+. Ordering MUST be deterministic: tokens and diagnostics in source order, symbols in token order, documents and URI lists sorted and deduplicated, folding ranges sorted by line, and event sequence numbers monotonic.
+. Position conversion MUST use the negotiated or requested encoding (`utf-8`, `utf-16`, `utf-32`) and the shared line-index rules, and responses MUST use that encoding for every range.
+. Cancellation and errors MUST use the specified codes: unknown method `-32601`, unknown document `-32001`, unknown diff version `-32002`, invalid params `-32602`.
+. Every SMP state mutation that changes a document MUST be visible to later queries, and a failed transactional batch MUST leave document state as before its execution.
+
+== Conformance
+
+An implementation conforms as an LSP 3.18 server, an SMP server, or both, when it satisfies the applicable clauses. The LSP conformance suite currently contains 72 checks and the SMP suite 39; their receipts record counts, passed totals, and per-check results.
+
+An LSP server MUST implement the stdio framing, initialization and capability negotiation, and position-encoding selection; MUST advertise and serve the capabilities listed above; MUST implement the synchronization, diagnostics, semantic-token, navigation, symbol, formatting, cancellation, and error requirements of <<lsp-section>>; and MUST serve LSP 3.19 extensions only when the client requests the gate.
+
+An SMP server MUST implement the NDJSON transport, version `1.0.0` initialization, and the methods, result shapes, and error codes specified in <<smp-section>>; MUST push `smp/event` only to matching subscriptions; MUST roll back failed transactional batches; and MUST clear the content-addressed memo on invalidation.
+
+Both servers MUST NOT emit appearance or infer presentation values in protocol tokens; MUST return deterministic, source-ordered results; and MUST keep protocol behaviour a pure function of the model, document text, and connection state. The reference conformance tools are `grammars/tools/lsp_conformance.rb` and `grammars/tools/smp_conformance.rb`, with receipts under `grammars/receipts/`.
