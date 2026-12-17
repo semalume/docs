@@ -1,0 +1,103 @@
+= Semalume specifications
+
+image:https://github.com/semalume/docs/workflows/generate/badge.svg["Build Status", link:https://github.com/semalume/docs/actions?query=workflow%3Agenerate"]
+
+This document is available in its rendered forms here:
+
+* https://semalume.github.io/docs/[Semalume specifications]
+
+== Introduction
+
+This repository contains the official technical specifications for the
+Semalume model-driven syntax highlighting platform: the authoring DSLs,
+vocabulary, semantic and syntax streams, presentation model, packages,
+protocols, conformance requirements, and integration profiles.
+
+Semalume separates five concerns: grammar recognition, semantic
+classification, theme/appearance resolution, formatting (text layout), and
+medium-specific presentation. Source code is represented by lossless,
+presentation-neutral streams that can be serialized into XML, JSON, or
+other formats; themes are resolved only at the end of the presentation
+stack.
+
+PARG grammar languages and compiled PARG artifacts are specified by the
+Parsanol specifications (PN 1, PN 2). Model declarations and JSON/XML
+serializations are specified by the LutaML specifications (RS 3001,
+RS 3006, RS 3010). This series references those specifications and does
+not duplicate them.
+
+== Documents
+
+SML 1:: Semalume architecture, terminology, and model layers
+SML 2:: The Semalume semantics language (`.smls`) and `semalume.semantics` package
+SML 3:: The Semalume theme language (`.slt`) and `semalume.theme` package
+SML 4:: The Semalume formatting language (`.smlf`) and `semalume.formatting` package
+SML 5:: Semalume vocabulary, roles, and modifiers
+SML 6:: The Semalume semantic stream model and serialization
+SML 7:: The Semalume syntax stream, lossless CST, incremental model, and diagnostics
+SML 8:: The Semalume presentation model and media projections
+SML 9:: Semalume packages, manifests, build layout, and data distribution
+SML 10:: Semalume protocols: LSP 3.18/3.19 and the Semalume Model Protocol (SMP)
+SML 11:: Semalume embedded languages and multilingual streams
+SML 12:: Semalume Metanorma integration profile
+SML 13:: Semalume conformance, corpora, runtime parity, and benchmarking
+SML 14:: Semalume provenance, licensing, and release policy
+
+== Normative references
+
+Parsanol specifications::
+
+* PN 1 — PARG — The Parsanol grammar language
+* PN 2 — The PARG artifact format
+* PN 5 — PARG testing and rule documentation
+* PN 6 — Capture schema format
+* PN 7 — Conformance protocol: corpora, promotion, and the pending ledger
+
+LutaML specifications::
+
+* RS 3001 — LutaML Language
+* RS 3005 — Model Collection
+* RS 3006 — XML Namespaces
+* RS 3010 — LML declarations
+
+== Document structure
+
+`sources/`:: source files for the Semalume specifications in Metanorma format.
+`sources/<N>/document.adoc`:: specification number `<N>`.
+`models/`:: LML model definitions and generated schemas used by the
+specifications.
+`drafts/`:: earlier draft authoring notes retained for provenance only; not
+normative.
+
+`_site/`:: generated documentation in multiple formats (HTML, PDF, XML, RXL).
+
+== Building the documentation
+
+This repository uses Metanorma to build standardized documentation.
+
+=== Installing build tools
+
+See https://www.metanorma.org/install/[the Metanorma installation guide].
+
+=== Building locally
+
+[source,console]
+----
+bundle install
+metanorma site generate --agree-to-terms
+----
+
+== Related repositories
+
+* https://github.com/semalume/grammars[grammars] — language definitions,
+  corpora, and conformance tooling
+* https://github.com/semalume/themes[themes] — theme DSL sources
+* https://github.com/semalume/semalume-rs[semalume-rs] — Rust engine
+* https://github.com/semalume/semalume-ruby[semalume-ruby] — Ruby runtime and
+  model DSL compilers
+* https://github.com/semalume/semalume-python[semalume-python] — Python runtime
+* https://github.com/semalume/semalume-ts[semalume-ts] — TypeScript/wasm runtime
+
+== License
+
+Copyright Ribose.

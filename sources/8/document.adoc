@@ -1,0 +1,228 @@
+= SML 8: The Semalume presentation model and media projections
+:docnumber: 8
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: The Semalume presentation model and media projections
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the model-driven syntax highlighting platform. It specifies the medium-neutral presentation model and its media projections.
+
+== Introduction
+
+Semalume represents source documents as lossless, presentation-neutral token streams: the semantic stream (SML 6) assigns each span a canonical role, modifiers, and optionally an embedded language, and the syntax stream (SML 7) adds the lossless concrete syntax tree, incremental state, and diagnostics. Neither carries colours, fonts, classes, or other appearance data.
+
+Appearance is produced at one point only: the presentation layer. A theme and an optional appearance profile are resolved against each token's role and modifiers to a resolved style expression, medium-neutral by construction; HTML with CSS, ANSI, LaTeX, PDF, DOCX, and editor semantic-token descriptors are all projections of that model. A backend does not re-resolve roles or read theme selectors; it maps resolved style values to its medium. Resolution is thus deterministic and shared, derived themes are visible identically across media, and new media need no change to grammars, classification, or themes.
+
+== Scope
+
+This document specifies the `semalume.presentation` expression, its spans and resolved style; the style resolution order; the HTML/CSS, ANSI (16, 256, truecolor), LaTeX, PDF 1.4, DOCX, and editor semantic-token projections; boundary rules keeping appearance out of semantic and syntax streams and document XML; property precedence and unknown properties; backend parity; and conformance requirements.
+
+It does not specify grammar recognition or PARG (Parsanol PN 1 and PN 2), semantic classification (SML 2, SML 6), the theme DSL and compilation (SML 3), formatting (SML 4), the vocabulary (SML 5), model declaration and JSON/XML serialization (LutaML RS 3001, RS 3006, RS 3010), packages (SML 9), or protocols (SML 10).
+
+== Normative references
+
+Parsanol specifications::
+
+* PN 1 -- PARG, the Parsanol grammar language
+* PN 2 -- The PARG artifact format
+
+LutaML specifications::
+
+* RS 3001 -- LutaML Language
+* RS 3006 -- XML Namespaces
+* RS 3010 -- LML declarations
+
+Semalume specifications::
+
+* SML 3 -- The Semalume theme language (`.slt`) and `semalume.theme` package
+* SML 4 -- The Semalume formatting language (`.smlf`) and `semalume.formatting` package
+* SML 5 -- Semalume vocabulary, roles, and modifiers
+* SML 6 -- The Semalume semantic stream model and serialization
+* SML 7 -- The Semalume syntax stream, lossless CST, incremental model, and diagnostics
+* SML 10 -- Semalume protocols: LSP 3.18/3.19 and the Semalume Model Protocol (SMP)
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY, and OPTIONAL are to be interpreted as described in BCP 14 (RFC 2119 and RFC 8174) when, and only when, they appear in all capitals.
+
+[[terms-and-definitions]]
+== Terms and definitions
+
+presentation expression:: A `semalume.presentation` JSON value with theme/profile identity, media list, and styled spans.
+span:: A source range plus text, role, modifiers, language, and resolved style of one token.
+resolved style:: The complete set of style properties for one role and modifier set; absent optional properties are null and absent booleans are false.
+theme artifact:: A compiled `semalume.theme` package (SML 3; schema `1.0.0`).
+appearance profile:: A `semalume.appearance` document layering named styles and per-role/modifier overrides over a theme artifact without recompiling it.
+derived theme (flavor):: A theme compiled from a source that `extends` a base theme, merged at compile time into a complete artifact.
+selector:: A theme entry matching a role and zero or more modifiers and carrying a style expression.
+modifier:: A vocabulary-defined qualification of a role (for example `declaration`); modifiers are matched by inclusion and carry no style themselves.
+vocabulary parent-role chain:: The ordered ancestors of a role from root to the role itself.
+
+== The medium-neutral presentation model
+
+=== Envelope and spans
+
+The presentation expression has `kind` `"semalume.presentation"` and `schema_version` `"1.0.0"`, and carries `medium` (always `neutral`), `vocabulary_version`, `theme` (`id`, `version`, `checksum`), `profile` (`id`, `checksum`, or null), `media` (`html`, `css`, `ansi`, `pdf`, `latex`, `docx`, `editor`), and `spans`.
+
+A span has exactly these fields: `offset` (byte offset), `length` (byte length), `text` (the input slice), `role`, `modifiers`, `language` (or null), and `style`. Spans are in token-stream order; because the stream is total-coverage they are ordered and non-overlapping, and the concatenation of their `text` equals the input.
+
+The model is a projection of a token stream, input, theme, vocabulary, and profile; it MUST NOT be used in place of classification or of the theme.
+
+=== Resolved style expression
+
+Every span's `style` carries all fourteen properties:
+
+* colour: `foreground`, `background` (a hex colour, or `transparent`), and `highlight`, each a string or null;
+* emphasis booleans: `bold`, `italic`, `underline`, `overline`, `strikethrough`, `superscript`, `subscript`;
+* typography: `font_family` (string or null), `font_style` (`normal`, `italic`, `oblique`), `font_weight` (`normal`, `bold`, `bolder`, `lighter`, or `100`--`900`), and `font_width` (`ultra-condensed` through `ultra-expanded`).
+
+The composition-only `named` property is a style input and MUST NOT appear in a resolved style. Canonical JSON sorts keys, preserves array order, and ends with one newline; `present` and `present_json` emit that form. Abridged example:
+
+[source,json]
+----
+{
+  "kind": "semalume.presentation", "schema_version": "1.0.0",
+  "medium": "neutral", "vocabulary_version": "1.0.0",
+  "theme": { "id": "example-flavor", "version": "1.0.0", "checksum": "sha256:..." },
+  "profile": null,
+  "media": ["html", "css", "ansi", "pdf", "latex", "docx", "editor"],
+  "spans": [
+    {
+      "offset": 2, "length": 1, "text": "a",
+      "role": "entity.name.label", "modifiers": ["declaration"], "language": null,
+      "style": {
+        "foreground": "#0a3069", "background": "#f6f8fa", "highlight": null,
+        "bold": false, "italic": false, "underline": true, "overline": true,
+        "strikethrough": false, "superscript": false, "subscript": false,
+        "font_family": "serif", "font_style": null,
+        "font_weight": null, "font_width": null
+      }
+    }
+  ]
+}
+----
+
+=== Projection behaviour
+
+[cols="1,1,1,1,2",options="header"]
+|===
+| Medium | Entry point | Output | Style mechanism | Key requirement
+| neutral | `present` / `present_json` | `semalume.presentation` | resolved style per span | no markup
+| HTML+CSS | `render-html`, `css` | `<span class="...">` and CSS rules | role/modifier classes plus generated rules | escaping; prefix; no HTML or CSS in document XML
+| ANSI | `ansi` | SGR escape text | SGR colour and attribute codes | modes 16/256/truecolor; ESC neutralized in text
+| LaTeX | `latex` | command fragment | `\textcolor`, `\colorbox`, `\textbf`, `\textit`, `\underline`, `\overline`, `\sout`, font and script commands | escaping; xcolor/ulem
+| PDF | `pdf` | PDF 1.4 bytes | fill/background and strokes | starts `%PDF-1.4`; Courier family; deterministic
+| DOCX | `docx`; `render_docx_xml`, `render_docx` | WordprocessingML XML or `.docx` | `w:rPr` run properties | package validity; run-property mapping
+| editor | `editor-tokens` | `semalume.editor-tokens` | legend plus relative 5-tuples | negotiated encoding; full/range/delta
+|===
+
+[[sec-resolution]]
+== Style resolution
+
+Every backend obtains styles from one shared procedure:
+
+. The theme fallback style is applied first, with its named styles expanded before its inline properties.
+. The role is aliased through the theme `aliases` table when present; the alias target (else the role) is the effective role. The role chain is the vocabulary parent-role chain for that role, or its dotted-prefix chain when the vocabulary does not declare it.
+. Theme selectors are applied root to leaf along the chain. A selector matches only when its role equals the chain role and every selector modifier is present in the token's modifier set; the most specific match (largest modifier count) wins, and the first in source order wins ties -- so a modifier-specific selector beats a general selector for the same role.
+. Appearance profile overrides are applied along the same chain after the theme chain, so a profile wins over the theme; the same specificity and first-wins rules apply.
+. Applying a style overwrites only properties it sets (strings when present, booleans when explicitly set, including `false`); unset properties leave the resolved value unchanged.
+
+Named styles expand before inline properties; a profile named style replaces a theme named style of the same name. The fallback style is always seeded, so every role resolves completely; no backend may substitute a colour absent from the resolved style.
+
+A derived theme is compiled from a source declaring `extends "<base>"`; overwritten named styles and selector or modifier overrides are merged deterministically into a complete artifact, with `extends` recorded. Resolution treats base and derived themes identically.
+
+Resolution and every projection MUST be deterministic: generated CSS iterates sorted role names and sorted, deduplicated modifier sets, with no hash-order dependence. Unknown style properties are not defined by schema `1.0.0`: producers MUST NOT emit them (the schema sets `additionalProperties: false`), a consumer MUST NOT give them semantics or let them alter a defined property, and a loader MUST reject an unsupported `schema_version`. Unknown modifiers contribute no editor bit; the HTML backend still emits their class.
+
+== HTML and CSS projection
+
+The HTML backend takes the token stream, input, and theme. Per token, in order, it emits a `<span>` whose `class` attribute is the class list and whose content is the HTML-escaped text. The class list is the role class followed by one modifier class per modifier in token order. The role class is the theme's `media.html.class_prefix` plus the role with every `.` replaced by `-` (`sl-` + `string.quoted` gives `sl-string-quoted`); a modifier class is the prefix plus `mod-` plus the modifier (`sl-mod-declaration`). Escaping covers `&`, `<`, `>`, `"`, `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;`; no wrapper or separator is added, and carriage returns pass through as text.
+
+The stylesheet generator emits deterministic CSS from the theme, vocabulary, and optional profile. When the theme `base` has a foreground or background colour it emits `.` + prefix + `root` (`.sl-root{color:#24292f;background-color:#f6f8fa}`), omitted when neither is present. For every vocabulary role in sorted order it emits the unmodified style as `.` + role class, omitting empty declarations. For each distinct non-empty modifier set found in theme selectors or profile overrides it resolves every role with that set and emits `.role-class` plus one `.` + prefix + `mod-` + modifier class per modifier (for example `.sl-string-quoted.sl-mod-declaration`), only when declarations are non-empty and differ from the unmodified style. The HTML class list MUST match these selector classes.
+
+Declarations have fixed order: `color`; `background-color` from `background`; `background-color` from `highlight`; `font-weight` (`font_weight`, else `bold` as `bold`); `font-style` (italic or oblique `font_style`, else italic as `italic`); `font-family`; `font-stretch`; one `text-decoration` listing `underline`, `overline`, `line-through` in that order; then `vertical-align:super` or `sub` with `font-size:smaller`, `;`-separated.
+
+HTML and CSS exist only as backend output. Semantic and syntax stream serializations, and document XML trees, MUST NOT contain HTML elements, class attributes, CSS declarations, or colour values. A consumer MUST NOT recover styles by parsing generated class names from serialized documents.
+
+== ANSI projection
+
+The ANSI backend resolves each token (profile included) and emits one SGR sequence, the text, and a reset. Colours are mapped by mode: in `truecolor`, `38;2;R;G;B` for foreground and `48;2;R;G;B` for background; in `256`, the nearest xterm 256-colour palette entry by squared RGB distance as `38;5;N` or `48;5;N`; in `16`, the nearest standard 16-colour entry, with foreground `30`--`37` or `90`--`97` and background `40`--`47` or `100`--`107`.
+
+Attributes are SGR parameters `1` (bold), `3` (italic), `4` (underline), `9` (strikethrough), and `53` (overline), joined by `;` in the order foreground, background, bold, italic, underline, strikethrough, overline. A token with parameters is emitted as `ESC [` parameters `m` text `ESC [0m`; a token with none is emitted as text alone. Every ESC character in the token text is removed. The theme `media.ansi` object declares `default_mode` and the `modes` array (16, 256, truecolor). The CLI `ansi` command accepts `--mode` and defaults to `truecolor` when omitted. Properties SGR cannot represent -- superscript, subscript, font family, style, weight, width, and `highlight` distinct from `background` -- are omitted without error or substitution.
+
+== LaTeX projection
+
+The LaTeX backend emits a deterministic fragment assuming `xcolor` and `ulem`. It escapes `\`, `{`, `}`, `$`, `&`, `#`, `%`, `_`, `~`, `^` as `\textbackslash{}`, `\{`, `\}`, `\$`, `\&`, `\#`, `\%`, `\_`, `\textasciitilde{}`, `\textasciicircum{}`. A colour becomes six uppercase hex digits (three-digit values expand; six- or eight-digit values use the first six); the foreground applies as `\textcolor[HTML]{RRGGBB}{...}` and the highlight (preferred) or background as `\colorbox[HTML]{RRGGBB}{...}`.
+
+Wrappers are applied in order, each enclosing the previous result: `\textsuperscript{}` or `\textsubscript{}`; `\sout{}` for strikethrough; `\overline{}`; `\underline{}`; `\textit{}` when `italic` is true or `font_style` is italic or oblique; `\textbf{}` when `bold` is true or `font_weight` is bold or a numeric weight ending in `00`; a family command -- `\texttt{}` for monospace or Courier, `\textsf{}` for sans-serif, `\textrm{}` for serif; the background box; the foreground colour.
+
+== PDF 1.4 projection
+
+The PDF backend renders the resolved presentation directly to a deterministic PDF 1.4 byte stream, with no stylesheet, CSS parsing, or external processor. Output starts with `%PDF-1.4`, includes a binary comment line, and ends with `%%EOF`; object numbering is fixed (1 catalog, 2 pages, 3--6 fonts, then page/content pairs) with a deterministic cross-reference table and trailer. Identical inputs MUST yield byte-identical output.
+
+Pages are A4 (595 by 842 points) with a 40-point margin, 9-point Courier text, 5.4-point character width, and 12-point line height. Four base-14 faces with WinAnsi encoding are registered: `Courier` (F1), `Courier-Bold` (F2), `Courier-Oblique` (F3), `Courier-BoldOblique` (F4); the face is bold when `bold` or `font_weight` is `bold`, italic when `italic` or `font_style` is `italic`.
+
+Input is split into segments per token and source line: newline ends a segment, carriage returns are dropped, tabs become four spaces, characters above code point 0xFF become `?`, control characters below 0x20 are dropped, and backslash and parentheses are escaped. Text is placed as `BT /Fn 9.0 Tf x y Td (text) Tj ET`. Wrapping is column-based: the first piece of a segment starts at its start column (capacity at least one) and continuation pieces at column 0; the maximum is 95 columns. Rows follow source lines (a source line with no segments yields one blank row) and are paginated at 63 rows per page.
+
+The resolved style maps to operators: `highlight` or `background` other than `transparent` draws a filled rectangle (`re f`) behind the text in true-color `r g b rg`; the foreground colour is emitted before the text (black when absent); `underline`, `strikethrough`, and `overline` are 0.6-point stroked lines (`m ... l S`) in the foreground colour below the baseline, at mid-height, and above the ascender. An underline property thus yields a visible stroke and a bold property selects F2 with its recolour, without CSS parsing.
+
+== DOCX projection
+
+The DOCX backend emits OOXML WordprocessingML run properties as `word/document.xml` or as a complete stored-ZIP `.docx` package. Token text is split on newlines; each non-empty piece becomes `<w:r>` with optional `<w:rPr>` and `<w:t xml:space="preserve">` escaped text `</w:t>`; escaping covers `&`, `<`, `>`, `"`. A newline flushes the paragraph, and an empty paragraph is `<w:p/>`. The document element `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` wraps `<w:body>` with the paragraphs and `<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>`.
+
+Run properties are emitted in this order when set: `<w:b/>` for `bold` or `font_weight` `bold`; `<w:i/>` for `italic` or `font_style` `italic`; `<w:u w:val="single"/>` for `underline`; `<w:strike/>` for `strikethrough`; `<w:vertAlign w:val="superscript"/>` or `subscript`; `<w:rFonts w:ascii="NAME" w:hAnsi="NAME"/>` (`Courier New` for monospace or Courier, `Arial` for sans-serif, `Times New Roman` otherwise); `<w:color w:val="RRGGBB"/>` (uppercase; three digits expanded, eight truncated); `<w:shd w:val="clear" w:color="auto" w:fill="RRGGBB"/>` for highlight or background (highlight preferred). Properties without a WordprocessingML run-property equivalent here, such as overline, are omitted rather than approximated.
+
+The `.docx` package is a stored (uncompressed) ZIP with `[Content_Types].xml`, `_rels/.rels`, and `word/document.xml`, correct CRC32 values and headers, central directory records, and an end-of-central-directory record; it begins `PK\x03\x04`. Content types declare the main-document override for `/word/document.xml`, and the relationship points to `word/document.xml`. The CLI `docx` command writes the package with `--output FILE` and prints the XML otherwise; the runtime exposes `render_docx` and `render_docx_xml`.
+
+== Editor semantic-token projection
+
+The descriptor is a `semalume.editor-tokens` value (`schema_version` `1.0.0`) with `encoding`, `legend`, `resultId`, and `data`. `tokenTypes` is the fixed ordered list `text`, `keyword`, `comment`, `string`, `number`, `operator`, `punctuation`, `entity`, `namespace`, `type`, `class`, `function`, `variable`, `property`, `invalid`, `unparsed`; `tokenModifiers` is `declaration`, `definition`, `readonly`, `static`, `deprecated`, `abstract`, `async`, `modification`, `documentation`, `defaultLibrary`, `recovered`.
+
+A role maps deterministically to a type: `function`/`method` to `function`; `class`/`struct` to `class`; `namespace`; `type`; `variable`/`parameter`/`label`/`property`/`attribute` to `variable`; an `entity` prefix to `entity`; `keyword`; `comment`; `string` or `regexp` to `string`; `number` or `literal` to `number`; `operator`; `punctuation`; `invalid`; `unparsed`; everything else to `text`. Modifiers map to legend-index bits; unknown modifiers contribute none.
+
+Tokens are split into line-local segments excluding the terminating `\n` and `\r`; positions come from the shared line index and lengths are counted in the negotiated encoding (UTF-8 bytes, UTF-16 code units, UTF-32 scalar values -- an astral character is 4, 2, and 1). Segments are relatively encoded as five integers: `deltaLine`, `deltaStartCharacter` (difference from the previous segment on the same line, absolute on a new line), `length`, `tokenType`, `tokenModifiers`. The `resultId` is the first sixteen hex digits of the input's SHA-256 hash followed by `:` and the encoding name. Full data encodes all segments; range data filters tokens overlapping a byte range; a delta is one `SemanticTokensEdit` (`start`, `deleteCount`, `data`) made by trimming the common prefix and suffix of the previous and current arrays, rounded to token boundaries for valid 5-tuples. Identical arrays yield no edits.
+
+Position conversion follows the shared index (`\n` starts a line, `\r` stays in the previous line); a position inside a multi-unit character clamps to its start, past a line end to the line end, beyond the last line to end of file. The CLI `editor-tokens` and Ruby runtime default to `utf-16`, accepting `utf-8`, `utf-16`, `utf-32`.
+
+[[sec-parity]]
+== Cross-backend parity
+
+Derived themes MUST be visible in every backend. The reference fixtures are `example-flavor` (italic, underline; overline on labels) and `bold-flavor` (bold and `#aa0000`) on the same JSON input and shared artifacts; for `string.quoted.double`:
+
+[cols="1,2,2",options="header"]
+|===
+| Medium | underline flavor | bold and recolour flavor
+| presentation | `underline: true`, `italic: true` | `bold: true`, `foreground: "#aa0000"`
+| HTML+CSS | underline and font-style declarations; distinct rules | bold and `#aa0000` declaration; distinct rules
+| ANSI | SGR parameter `4` (and `3`) | `38;2;170;0;0` and `1`
+| LaTeX | `\underline{` and `\textit{` | `\textbf{` and `\textcolor[HTML]{AA0000}`
+| PDF | underline stroke (`l S`) | `/F2` face and `0.667 0.000 0.000 rg`
+| DOCX | `<w:u w:val="single"/>` | `<w:b/>` and `<w:color w:val="AA0000"/>`
+|===
+
+The expression carries theme id `example-flavor` and `underline: true`, with `pdf`, `docx`, and `latex` in its media list. Ignoring a resolved property or resolving a role differently breaks parity and is non-conforming.
+
+== Boundary rules
+
+. Semantic and syntax streams MUST NOT contain appearance data: no role, modifier, token, diagnostic, CST node, or serialized field carries a colour, font, class name, CSS declaration, or HTML element.
+. A backend MUST consume resolved style values and MUST NOT parse CSS class lists, selectors, or a stylesheet from a document XML tree or serialized stream to recover style.
+. Document XML serializations of semantic and syntax streams (SML 6, SML 7; RS 3006, RS 3010) MUST NOT embed HTML or CSS.
+. Theme resolution MUST be deterministic and follow <<sec-resolution>>; backends MUST NOT apply different precedence or let an absent optional property override a resolved value.
+. A backend MUST NOT fall back to colours or decorations not present in the resolved style.
+. Unknown style properties MUST NOT change resolution; unknown modifiers MUST NOT contribute editor bits and MUST NOT match selectors requiring them.
+
+== Conformance
+
+An implementation conforms as a presentation-model producer, a backend (HTML/CSS, ANSI, LaTeX, PDF, DOCX), an editor encoder, or any combination when it satisfies the following.
+
+A producer MUST emit the specified envelope and spans in source order, with all fourteen style properties in every resolved style and text slices that partition the input. A resolver MUST follow the order in <<sec-resolution>>.
+
+Backends MUST be deterministic and consume resolved styles only: HTML/CSS MUST emit matching role/modifier classes and rules and HTML-escape text and attributes; ANSI MUST support 16, 256, and truecolor with the listed parameters and neutralize ESC; LaTeX MUST escape the listed characters and apply the listed commands; PDF MUST emit deterministic PDF 1.4 from `%PDF-1.4` to `%%EOF` with the Courier faces and specified wrapping and pagination; DOCX MUST emit the run properties and valid stored ZIP specified above.
+
+An editor encoder MUST use the fixed legend, type mapping, modifier bits, line-local segments, encoding lengths, relative 5-tuples, result ids, and full/range/delta semantics, and MUST emit no appearance data. Derived themes MUST differ across all backends (<<sec-parity>>), and no projection may require CSS parsing, network access, or host-specific state.
+
+Reference tests: `semalume-rs/tests/presentation.rs` (precedence and named styles, flavor parity, editor-token encodings, modifier CSS) and `themes/tools/validate_flavors.rb` (two derived themes across HTML+CSS, ANSI, presentation, LaTeX, PDF, DOCX); snapshots in `themes/dist/` and `themes/schema/theme.schema.json` complete the artifacts.

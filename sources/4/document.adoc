@@ -1,0 +1,314 @@
+= SML 4: The Semalume formatting language (.smlf) and semalume.formatting package
+:docnumber: 4
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: The Semalume formatting language (.smlf) and semalume.formatting package
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the Semalume model-driven syntax highlighting platform. SML 4 specifies the `.smlf` formatting source language, the compiled `semalume.formatting` package, and the formatting engine.
+
+== Introduction
+
+Formatting in Semalume is a projection of the lossless token model: it changes whitespace layout while leaving every significant token, its text, and its role untouched. A language's formatting rules are declared in a `.smlf` source, compiled by ModelDSL into a JSON package of kind `semalume.formatting`, and executed by one deterministic engine. The engine builds a Wadler/Prettier-style layout document and renders it at a configured line width. It offers full, range, and on-type formatting, and every operation is required to be minimal, idempotent, token-preserving, trivia-preserving, and malformed-safe.
+
+The package operates on token streams produced from grammar and semantics packages (PN 1, PN 2, SML 2) and described by the semantic and syntax stream models (SML 6, SML 7). It never consults a theme, resolved style, or presentation projection (SML 8). The engine is exposed through the command line, the LSP and Semalume Model Protocol interfaces (SML 10), and the Ruby runtime.
+
+== Scope
+
+This document specifies `.smlf` syntax and options; the construct statements; the compiled package envelope, fields, schema constraints, distribution, and behavior when a model is absent or syntax is unknown; the layout `Doc` algebra and renderer; document construction and finishing; full, range, and on-type formatting; the edit model and invariants; and conformance. It excludes grammar and semantics packages (PN 1, PN 2, SML 2), the stream models (SML 6, SML 7), themes and presentation (SML 3, SML 8), and protocol transport (SML 10).
+
+== Normative references
+
+Parsanol::
+
+* PN 1 — PARG — The Parsanol grammar language
+* PN 2 — The PARG artifact format
+
+LutaML::
+
+* RS 3001 — LutaML Language
+* RS 3006 — XML Namespaces
+* RS 3010 — LML declarations
+
+Semalume::
+
+* SML 2 — semantics language and `semalume.semantics` package
+* SML 3 — theme language and `semalume.theme` package
+* SML 6 — semantic stream model and serialization
+* SML 7 — syntax stream, lossless CST, incremental model, and diagnostics
+* SML 8 — presentation model and media projections
+* SML 10 — protocols: LSP 3.18/3.19 and the Semalume Model Protocol (SMP)
+* SML 14 — provenance, licensing, and release policy
+
+Formatting models serialize with LutaML RS 3001 and RS 3010; XML projections follow RS 3006. Token streams and grammar packages are those of PN 1, PN 2, and SML 2.
+
+== Terms and definitions
+
+formatting source:: A `.smlf` file rooted at `semalume_formatting "<language>" {`.
+formatting package:: A JSON object of kind `semalume.formatting`, schema version `1.0.0`.
+formatting model:: Runtime options plus constructs; a generic model may substitute when a package is absent.
+option:: One of `indent_width`, `line_width`, `line_ending`, `final_newline`, `max_blank_lines`.
+construct:: A declared lexeme category: pair, separator, spacing rule, or trigger.
+pair:: An open and close delimiter sequence.
+separator:: A token after which a line break may occur.
+trigger:: A typed character in `on_type_triggers`.
+token stream:: The lossless token sequence from a lexicon.
+significant token:: A token whose role is not `whitespace`; `blank_before` is true when at least two newline bytes precede it.
+comment token:: A token whose role starts with `comment`.
+recovery token:: A token with role `invalid` or `unparsed`, or modifier `recovered`.
+layout document:: A `Doc` algebra value; a `group` is a node rendered flat if it fits, else broken.
+edit:: A replacement of byte range `[start, end)` with `newText`.
+formatting modes:: Full formatting formats a whole document as one minimal edit; range formatting formats balanced groups wholly inside a byte range; on-type formatting range-formats the line around an edit for a trigger.
+
+== The formatting source language
+
+=== Lexical structure and statements
+
+The formatting DSL uses the shared, line-oriented ModelDSL syntax. One statement occupies one line. A block opens when `{` ends a line; `}` MUST be alone on its line, and an inline closing brace errors. Blank lines are ignored; `#` outside a quoted string starts a comment to end of line. Strings are double-quoted with escapes `\"`, `\\`, `\n`, `\t`, `\r`, and `\uXXXX`. An unquoted word becomes boolean `true`/`false`, integer when matching `-?[0-9]+`, and otherwise a string. Arguments are quoted strings or words. Exactly one root block is permitted; an outside statement, empty document, or unclosed block is a line-numbered error.
+
+The root is `semalume_formatting "<language>" {` with one quoted string, stored as the package `language`; children are `option` and construct statements, and any other keyword errors.
+
+=== Option statements
+
+An option statement is `option <name> <value>`, exactly two arguments. The name must be an unquoted word naming one of the options below; an unknown name or wrong value type is an error. The compiler validates the option name and value type and starts from defaults, so every compiled package emits all five options.
+
+[cols="1,1,1,3",options="header"]
+|===
+| Option | Type | Default | Schema bound
+| `indent_width` | integer | `2` | `0` to `16`
+| `line_width` | integer | `80` | at least `1`
+| `line_ending` | string | `lf` | `lf`, `crlf`, or `auto`
+| `final_newline` | boolean | `true` | boolean
+| `max_blank_lines` | integer | `1` | `0` to `8`
+|===
+
+`indent_width` sets the spaces added by a `Nest`; `line_width` is the renderer's column limit; `line_ending` selects output endings (`auto` follows CRLF input); `final_newline` adds or strips the trailing newline; `max_blank_lines` bounds preserved blank lines.
+
+=== Construct statements
+
+[cols="1,3",options="header"]
+|===
+| Statement | Effect
+| `pair "<open>" "<close>"` | Appends a delimiter pair (exactly two quoted strings).
+| `separator "<text>" ...` | Appends arguments to `constructs.separators`.
+| `space_after "<text>" ...` | Appends arguments to `constructs.space_after`.
+| `no_space_before "<text>" ...` | Appends arguments to `constructs.no_space_before`.
+| `no_space_after "<text>" ...` | Appends arguments to `constructs.no_space_after`.
+| `on_type_trigger "<text>" ...` | Appends arguments to `constructs.on_type_triggers`.
+|===
+
+All construct statements take quoted strings; multiple arguments are appended in source order. `space_after` names tokens attaching to the next token without a space (for example `:`). `no_space_before` names tokens that never take a leading space (for example `,` and `;`); `no_space_after` names tokens that never take a trailing space (for example `.`). Separator tokens allow a break after them, and triggers enable on-type formatting.
+
+=== Source example
+
+`grammars/formatting/json.smlf` is a complete source:
+
+[source]
+----
+semalume_formatting "json" {
+  option indent_width 2
+  option line_width 80
+  option line_ending "lf"
+  option final_newline true
+  option max_blank_lines 1
+
+  pair "{" "}"
+  pair "[" "]"
+  separator ","
+  space_after ":"
+  no_space_before ":" "," ";"
+  no_space_after "."
+  on_type_trigger "}" "]" "\n" ";"
+}
+----
+
+Its compiled package has language `json`, these options, and the six construct arrays.
+
+== Compiled formatting package
+
+=== Envelope and schema
+
+A compiled package is a JSON object with keys `kind` (constant `semalume.formatting`), `schema_version` (constant `1.0.0`), `language` (matching `^[a-z][a-z0-9_]*$`), `options`, and `constructs`. It validates against `grammars/schema/formatting-model.schema.json` (JSON Schema draft 2020-12), which sets `additionalProperties` to false at the root, `options`, `constructs`, and each pair. Pairs require exactly `open` and `close`; each construct list is a string array. The schema defines no `checksum` property, and compiled packages embed none; tooling may record a checksum outside the object (for example in a build index) but MUST NOT add it as an unknown field. JSON serialization follows LutaML RS 3001 and RS 3010; an XML projection follows RS 3006.
+
+`ModelDSL.compile_formatting` enforces the root keyword, quoted language, known option names with typed values, arity, and unknown statements; it does not enforce numeric bounds or the language pattern, so schema validation is separate. The builder writes canonical pretty JSON to `build/artifacts/formatting/<id>.smlf.json` from `grammars/formatting/*.smlf`.
+
+=== Field summary
+
+[cols="1,4",options="header"]
+|===
+| Field | Description
+| `kind` | Constant `semalume.formatting`
+| `schema_version` | Constant `1.0.0`
+| `language` | Identifier `^[a-z][a-z0-9_]*$`
+| `options.indent_width` | 0–16, default 2
+| `options.line_width` | At least 1, default 80
+| `options.line_ending` | `lf`, `crlf`, or `auto`; default `lf`
+| `options.final_newline` | Boolean, default true
+| `options.max_blank_lines` | 0–8, default 1
+| `constructs.pairs` | `{ "open", "close" }` objects
+| `constructs.separators` | Break-permitting tokens
+| `constructs.space_after` | Tokens attaching to the next token
+| `constructs.no_space_before` | Tokens without a leading space
+| `constructs.no_space_after` | Tokens without a trailing space
+| `constructs.on_type_triggers` | On-type trigger characters
+|===
+
+=== Distribution, absence, and unknown syntax
+
+A runtime loads a formatting package with `FormattingModel::load` or `from_json`, which check that `kind` is `semalume.formatting`. Missing options and constructs take defaults. With no model, every entry point substitutes `FormattingModel::generic(language)`: default options, pairs `{}`, `[]`, `()`, separator `,`, `space_after` `:`, `no_space_before` `,` and `;`, `no_space_after` `.`, and triggers `}`, `]`, `)`, newline, and `;`. A model for another language is not rejected by the engine; the caller selects the model and the language field is metadata. When source text contains syntax the lexicon cannot recognize, the stream carries `invalid`, `unparsed`, or recovered tokens and the formatter leaves the document untouched. A malformed model (wrong kind, invalid JSON, wrong types) is rejected before tokenization.
+
+== Formatting engine
+
+=== Inputs and significant tokens
+
+The engine takes a `TokenStream` from the lexicon, the input text, and a `FormattingModel`. Tokens with role `whitespace` are filtered out. Each significant token records `offset`, `length`, text, role, and `blank_before`, true when the gap from the previous significant token contains at least two newline bytes. A token is a comment when its role starts with `comment`. A stream is in recovery when any token has role `invalid` or `unparsed` or any modifier `recovered`. Decisions use only token text, role class, and positions; other role names are not interpreted.
+
+=== Layout IR
+
+Formatting builds a layout document in the following algebra:
+
+[cols="1,4",options="header"]
+|===
+| Constructor | Meaning
+| `Nil` | Empty document.
+| `Text(s)` | Literal text.
+| `Concat(items)` | Sequence.
+| `Line` | Space flat; newline plus indent broken.
+| `SoftLine` | Nothing flat; newline plus indent broken.
+| `HardLine` | Always newline plus indent; forces enclosing groups to break.
+| `Nest(n, inner)` | Adds `n` indentation for `inner`.
+| `Group(inner)` | Flat if it fits remaining width, else broken.
+| `IfBreak(broken, flat)` | Chooses branch by mode.
+|===
+
+JSON encoding uses `kind` values `nil`, `text`, `concat`, `line`, `softline`, `hardline`, `nest` (`indent`, `inner`), `group` (`inner`), and `ifbreak` (`broken`, `flat`).
+
+=== Renderer
+
+`render(doc, width)` walks the document with a stack of `(indent, mode, Doc)` entries, starting in break mode at indent zero. `Text` appends and advances the column by character count (not bytes). `Concat` pushes items in reverse; `Nest(n, inner)` pushes `inner` at indent plus `n`. `Line` emits a space in flat mode or a newline plus `indent` spaces in break mode; `SoftLine` emits a newline only in break mode; `HardLine` always emits one. `IfBreak` selects its branch by mode.
+
+For `Group(inner)`, the renderer probes fit by copying the stack, pushing `inner` flat, and calling `fits(remaining, probe)` with `remaining = width - column`. If it fits, the group renders flat; otherwise it breaks, so every `Line` and `SoftLine` inside breaks at the group's nesting. `fits` scans the probe while `remaining >= 0`: text subtracts character counts; flat `Line` subtracts one; a `Line`, `SoftLine`, or `HardLine` in break mode means a break is available; `HardLine` flat returns false, forcing a break; nested groups are assumed flat; `IfBreak` selects by mode. `newline` emits `\n` plus `indent` spaces and sets column to indent.
+
+=== Document construction
+
+The document for a token slice is built with a stack of delimiter frames, each holding an optional open-pair index and a sequence.
+
+* An `open` token pushes a new frame and is not emitted.
+* A matching `close` token pops the frame, requiring the index to match. An empty frame yields `Text(open + close)`. A non-empty frame yields `Group(Concat(Text(open), Nest(indent, Concat(SoftLine, inner)), SoftLine, Text(close)))`, with `indent` equal to `indent_width`. An unmatched, mismatched, or unclosed delimiter aborts construction.
+* A separator token is emitted as text with spacing context, followed by a `Line`.
+* A `space_after` token is emitted as `text + " "` and clears adjacency context.
+* A comment token is emitted verbatim. A blank line before it is preserved as a `HardLine` when `blank_before` and `max_blank_lines > 0`; a comment containing no newline is followed by `HardLine`.
+* Before an ordinary token, if `blank_before`, `max_blank_lines > 0`, and the frame is not empty, a `HardLine` is inserted.
+* Between adjacent plain atoms a space is inserted unless the previous atom is in `no_space_after` or the next is in `no_space_before`. Delimiter containers and `space_after` tokens reset adjacency; separators act as plain atoms.
+
+=== Finishing
+
+After rendering, `finish` trims trailing whitespace from every line. With `final_newline` true it appends a newline when absent; false removes trailing newlines. It selects CRLF for `line_ending` `crlf`, or for `auto` when the input contains `\r\n`, otherwise LF, normalizing and emitting the chosen endings. Range formatting trims trailing whitespace only; it does not change final newline or line ending outside rewritten groups.
+
+== Formatting operations
+
+An edit is `{ "start", "end", "newText" }` where `start` and `end` are byte offsets into the original input. `apply_edits` sorts edits by descending start and applies each whose bounds satisfy `start <= end <= len`, ignoring invalid bounds, producing the formatted text.
+
+=== Full formatting
+
+`format_document` returns no edits when the significant token list is empty, when the stream is in recovery, or when document construction fails. Otherwise it renders at `line_width`, finishes the text, and returns no edits when the result equals the input. A change is returned as exactly one edit spanning the first changed byte to the last changed byte (computed by a minimal diff span) and carrying the replacement slice. Conforming implementations MUST return at most one edit for a full-document change and MUST return an empty edit list when the document is already formatted.
+
+=== Range formatting
+
+`format_range` returns no edits in recovery. It finds balanced delimiter groups by scanning significant tokens with a pair stack, records each group's opening offset, closing end, and opening index, and sorts by opening offset ascending then closing end descending. It selects outermost groups wholly contained in `[range_start, range_end)`; groups contained in a selected group are skipped. For each selected group it slices tokens from opener to matching closer, builds and renders the document, prefixes each rendered line after the first with the opening line's leading indentation, trims trailing whitespace, and emits one edit over the original group when the result differs. Interior or misaligned ranges with no complete group yield no edits. Edited spans never extend outside the range.
+
+=== On-type formatting
+
+`format_on_type` returns no edits unless the typed character equals an entry in `on_type_triggers` (the newline trigger compares equal to a newline). When triggered, it computes the line containing the offset immediately before the typed character (`offset` saturated at zero, then decremented), expands to the line end plus one byte, and delegates to range formatting over that line. The trigger list therefore determines which keystrokes cause an edit; `format_on_type` never rewrites text outside the line.
+
+[[Invariants]]
+=== Invariants
+
+Every conforming formatting operation MUST satisfy:
+
+* minimality — full formatting yields at most one edit spanning only changed bytes; range formatting rewrites only contained groups inside the range;
+* idempotence — formatting formatted text yields no edits; reformatting an edit's result is a no-op;
+* token preservation — the non-whitespace role and text sequence is identical before and after;
+* trivia preservation — comments are reproduced verbatim, blank-line runs are preserved up to `max_blank_lines`, and no non-whitespace token is dropped or reordered;
+* malformed safety — recovery streams or unmatched, mismatched, or unclosed delimiters yield no edits;
+* determinism — formatting depends only on input, token stream, and model.
+
+== Interfaces
+
+=== Command line
+
+`semalume-rs format --grammar G --classification C --input FILE [--model FILE] [--range START:END] [--on-type CHAR --offset N]` tokenizes with the supplied grammar and classification. Without `--model` it uses `FormattingModel::generic(language)`; the language id derives from the classification file name unless overridden. `--range A:B` selects range formatting, `--on-type CH --offset N` on-type formatting with default offset 0, and otherwise full formatting runs. `--entry` is forwarded when supplied. It prints JSON with `kind: "semalume.format-edits"`, `schema_version: "1.0.0"`, `language`, `edits` (`{ "start", "end", "newText" }`), and `formatted`.
+
+=== LSP
+
+The language server implements `textDocument/formatting` (full), `textDocument/rangeFormatting`, `textDocument/rangesFormatting` (each range formatted independently and concatenated), and `textDocument/onTypeFormatting`. Full formatting honors `options.insertSpaces` and `options.tabSize` by setting `indent_width` when `insertSpaces` is true. Edits are returned as LSP ranges and new texts. A code action offers full formatting as a fix-all.
+
+=== Semalume Model Protocol
+
+`smp/format` accepts `mode` `full`, `range`, or `on-type` with `start`/`end` or `offset`/`typed` parameters, applies the corresponding operation, and returns `uri`, `mode`, `edits`, and `formatted`. It uses the configured format model or the generic model.
+
+=== Runtime facade and separation from themes
+
+The Ruby runtime exposes `format(input, model_json: nil, mode: "full", start:, range_end:, offset:, typed:, entry:)`; nil `model_json` selects the generic model, returning JSON with `kind: "semalume.format-edits"`, `language`, `mode`, `edits`, and `formatted` (no `schema_version`). Formatting runs on the semantic token stream only; themes, named styles, media, and presentations are never consulted. Formatting never alters roles, modifiers, or token boundaries, so theme resolution after formatting yields the same style for every preserved token.
+
+== Conformance
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, and MAY are to be interpreted as described in RFC 2119.
+
+A conforming formatting compiler MUST accept only `semalume_formatting` with one quoted language argument; MUST reject unknown statements, option names, arity, and value types with line-numbered errors; MUST apply the five defaults; MUST emit all options and six construct arrays; and MUST produce schema-valid JSON. A package MUST satisfy that schema with kind `semalume.formatting`, schema version `1.0.0`, and a valid language identifier; it MUST NOT carry unknown fields, including `checksum`.
+
+A conforming engine MUST implement the Doc algebra, renderer, construction, and finishing as specified; MUST satisfy every invariant in <<Invariants>>; MUST rewrite only outermost balanced groups in range formatting and return no edits for interior or misaligned ranges; MUST act on type only for listed triggers and only within the enclosing line; MUST fall back to the generic model when none is supplied; MUST produce no edits in recovery or with unbalanced delimiters; and MUST keep formatting independent of themes and presentation. Conforming LSP and SMP implementations MUST preserve edit semantics and return ranges matching each byte edit.
+
+== Examples and test cases
+
+Full formatting of
+
+[source,json]
+----
+{
+  "a": 1,
+
+  "b": [1,2,3],
+  "c": {"d" : 4}
+}
+----
+
+yields
+
+[source,json]
+----
+{
+  "a": 1,
+
+  "b": [1, 2, 3],
+  "c": {"d": 4}
+}
+----
+
+as one minimal edit from the first changed byte. Reformatting yields no edits. At `line_width` 20, `{"alpha": [1, 2, 3], "beta": {"gamma": 4}}` breaks groups across lines, preserving tokens and idempotence. On
+
+[source,json]
+----
+{
+  "a": [1,2,3],
+  "b": {"c": 5}
+}
+----
+
+range formatting from `[` through `]` yields `"a": [1, 2, 3],` and one contained edit; a range inside `"a"` with no complete group yields no edits. On
+
+[source,json]
+----
+{
+  "a": [1,2,3]
+}
+----
+
+on-type formatting after `]` with typed `]` makes the line contain `[1, 2, 3]`; typed `x` yields no edits. Malformed `{"a": [1, 2`, `{"a": 1}}`, and `{"a": (1, 2)]}` produce no edits.

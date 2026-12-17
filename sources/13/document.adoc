@@ -1,0 +1,374 @@
+= SML 13: Semalume conformance, corpora, runtime parity, and benchmarking
+:docnumber: 13
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: Semalume conformance, corpora, runtime parity, and benchmarking
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the model-driven syntax-highlighting platform. It specifies how Semalume conformance is evidenced: the shared conformance corpus and its byte-covering token invariants, the validation of language directories, byte-identical replay across the Rust, Ruby, Python, and TypeScript runtimes, end-to-end rendered-style parity with the pinned Rouge reference, the status vocabulary of the porting ledger, and the machine-readable receipt formats for benchmarks and final sweeps. PARG grammar sources and compiled PARG artifacts are specified by Parsanol PN 1 and PN 2, and the conformance protocol for corpora and promotion is Parsanol PN 7; model declarations and serialization rules are specified by LutaML RS 3001, RS 3006, and RS 3010. Those documents are cited rather than duplicated.
+
+== Introduction
+
+A Semalume language definition is not accepted because a single sample highlights plausibly. It is accepted when its grammar and classification sources compile to sealed packages, its byte-covering token stream is recorded as golden data under pinned package checksums, every runtime reproduces that stream byte for byte, its rendered output matches the pinned upstream reference (or records a documented intentional difference), and its performance is measured on the same machine with the same input and disclosed honestly.
+
+Each of those claims leaves a machine-readable artifact. The corpus records inputs and expected token streams. Validators check manifests, provenance, source hashes, checksum pins, token coverage, and vocabulary compliance. The replay tool runs every case through four runtimes and writes a receipt. The end-to-end comparator renders golden cases with both Rouge and Semalume and compares the effective visual style of every source character across themes. The benchmark harness records per-iteration timings alongside baseline engines and distinguishes highlighters, lexers, and parser-only baselines. The final sweep validates every language directory and, where possible, replays it, writing a summary receipt.
+
+This document defines those formats and the rules that make their results comparable and auditable. It does not define how a grammar recognizes a language (SML 2, SML 5) or how packages are laid out (SML 9); it defines the evidence that a conforming implementation produces about them.
+
+== Scope
+
+This document specifies:
+
+* the conformance classes and profiles for the Semalume platform;
+* the `semalume.corpus` document, golden case structure, byte-covering token invariants, and vocabulary validation;
+* the validation rules applied to a language directory and its compiled package pairing;
+* the four-runtime replay contract, canonical comparison, embedded-language closure passing, and the `semalume.runtime-replay-receipt` format;
+* the end-to-end Rouge HTML and CSS equivalence comparator, intentional-difference records, recovery-case treatment, and the `semalume.render-e2e-receipt` format;
+* the ledger status vocabulary used to record porting progress;
+* the `semalume.benchmark-receipt` format and fair-comparison rules;
+* the final-sweep receipt and the deterministic checks that make receipts reusable.
+
+This document does not specify:
+
+* the grammar language or PARG artifact format (Parsanol PN 1, PN 2);
+* corpus promotion and pending-ledger protocol mechanics beyond their citation (Parsanol PN 7);
+* model declaration and JSON or XML serialization (LutaML RS 3001, RS 3006, RS 3010);
+* protocol message schemas for LSP and the Semalume Model Protocol (SML 10);
+* provenance, licensing, and release policy (SML 14).
+
+== Normative references
+
+The following documents are referred to in the text in such a way that some or all of their content constitutes requirements of this document.
+
+Parsanol specifications::
+
+* PN 1 — PARG — The Parsanol grammar language
+* PN 2 — The PARG artifact format
+* PN 7 — Conformance protocol: corpora, promotion, and the pending ledger
+
+LutaML specifications::
+
+* RS 3001 — LutaML Language
+* RS 3005 — Model Collection
+* RS 3006 — XML Namespaces
+* RS 3010 — LML declarations
+
+Semalume specifications::
+
+* SML 1 — Semalume architecture, terminology, and model layers
+* SML 2 — The Semalume semantics language (`.smls`) and `semalume.semantics` package
+* SML 3 — The Semalume theme language (`.slt`) and `semalume.theme` package
+* SML 6 — The Semalume semantic stream model and serialization
+* SML 7 — The Semalume syntax stream, lossless CST, incremental model, and diagnostics
+* SML 8 — The Semalume presentation model and media projections
+* SML 9 — Semalume packages, manifests, build layout, and data distribution
+* SML 10 — Semalume protocols: LSP 3.18/3.19 and the Semalume Model Protocol (SMP)
+* SML 14 — Semalume provenance, licensing, and release policy
+
+For undated references, the latest edition applies. For dated references, only the edition cited applies.
+
+== Terms and definitions
+
+For the purposes of this document, the following terms and definitions apply.
+
+conformance class:: A category of implementation subject to specific normative obligations, such as a runtime, a validator, or a theme resolver.
+
+conformance profile:: A declared set of conformance classes implemented by one implementation.
+
+corpus:: A `semalume.corpus` document containing cases with inputs and expected canonical token streams, pinned to the compiled grammar and semantics package checksums.
+
+case:: One named input in a corpus, with tags, optional entry, optional diagnostics, and the expected token list.
+
+golden token stream:: The expected token list stored in a corpus, generated from the compiled package pair by the reference engine and reviewed as a data artifact.
+
+byte-covering:: The property that the union of token spans exactly covers the UTF-8 byte range of the input, with no gap, overlap, or double count.
+
+replay:: Running every corpus case through a runtime and comparing the runtime's canonical token stream with the golden stream.
+
+receipt:: A machine-readable JSON record of a conformance, parity, sweep, or benchmark run, including versions, checksums, and results.
+
+end-to-end parity comparator:: The tool that renders a case with both Rouge and Semalume plus corresponding themes and compares effective visual styles per character.
+
+intentional difference:: A recorded, reasoned style difference between Semalume and Rouge for a named case, text, and theme set.
+
+recovery case:: A corpus case tagged `recovery` whose input is malformed or incomplete, testing explicit invalid and recovered spans.
+
+embedded closure:: The transitive set of languages referenced by the `embedded` declarations of a compiled semantics package (SML 9).
+
+ledger status:: The recorded state of one ported lexer or theme row: `pending`, `in-progress`, `partial`, `ported`, `blocked-syntax`, `blocked-license`, or `deprecated`.
+
+benchmark kind:: The class of work an engine performs in a benchmark receipt: `highlighter`, `lexer`, `parser`, or `parser+highlight`.
+
+warmup:: The untimed iterations run before timing to remove cold-start effects.
+
+waiver or plan:: A recorded explanation, in a benchmark receipt, of where Semalume trails a baseline and what work is planned or waived.
+
+== Conformance classes and profiles
+
+Conformance is claimed per class. Each class has a subject and required evidence.
+
+[cols="2,3,3",options="header"]
+|===
+| Class | Subject | Required evidence
+| Semantics compiler | Compiler producing `semalume.semantics` packages from `.smls` sources | Schema-valid package, vocabulary compliance, grammar pairing, deterministic checksum, diagnostics for unknown roles, modifiers, rules, and paths
+| Engine and runtime | Rust engine and Ruby/Magnus, Python/PyO3, TypeScript/wasm bindings | Loading and verification of packages, canonical token streams, recovery, embedded closure support, and byte-identical four-runtime replay
+| Theme resolver | Resolution of compiled theme packages to role and modifier styles | Precedence per SML 3 and SML 8, derived-theme resolution, named styles, deterministic CSS projection
+| Formatting | Formatting model consumer and producer | Idempotence, lossless CST preservation, trivia and semantics preservation, malformed-input safety
+| Presentation backends | HTML and CSS, ANSI, LaTeX, PDF, DOCX, editor semantic tokens | Deterministic projection of the medium-neutral presentation model per SML 8
+| Protocol servers | LSP 3.18 adapter with 3.19 capability gate, Semalume Model Protocol server | Protocol conformance receipt with check and pass counts
+| Document integrations | Renderers that use a data directory and catalog | Correct resolution, loading, and rendering through the published contract
+|===
+
+A conformance profile declares which classes an implementation implements. An implementation claiming the runtime class MUST also state which presentation backends and protocol servers it supports. Profiles are independent: a theme resolver implementation is not required to implement a grammar engine, and a document integration is not required to implement a compiler.
+
+== Corpus model
+
+The corpus is the shared cross-runtime contract for one language. It is a JSON document with `kind` `semalume.corpus` and `schema_version` `1.0.0`. Its required members are `kind`, `schema_version`, `language`, `artifacts`, and `cases`.
+
+[cols="2,4",options="header"]
+|===
+| Field | Requirement
+| `kind` | Constant `semalume.corpus`
+| `schema_version` | Constant `1.0.0`
+| `language` | Language identifier matching `^[a-z][a-z0-9_]*$`
+| `artifacts` | Object with required `grammar_checksum` and `semantics_checksum`, each matching `^sha256:[0-9a-f]{64}$`
+| `cases` | Non-empty array of case objects
+|===
+
+Each case object has the following members:
+
+[cols="2,3",options="header"]
+|===
+| Field | Requirement
+| `name` | Non-empty, unique within the corpus
+| `entry` | Optional entry name; defaults to the language package default entry
+| `input` | The source text as a string
+| `tags` | Array of tags from the enumeration `valid`, `edge`, `recovery`, `utf8`, `crlf`, `embedded`
+| `diagnostics` | Optional array of diagnostic objects emitted for the case
+| `tokens` | Required array of token objects
+|===
+
+Each token object has required `offset`, `length`, `line`, `column`, `role`, and `modifiers`, and optional `language` and `recovered`:
+
+[cols="2,3",options="header"]
+|===
+| Field | Requirement
+| `offset` | Integer, minimum 0; byte offset in the UTF-8 input
+| `length` | Integer, minimum 0; byte length
+| `line` | Integer, minimum 1; one-based line
+| `column` | Integer, minimum 1; one-based column
+| `role` | Non-empty string; a role in the shared vocabulary
+| `modifiers` | Array of strings; each a modifier in the shared vocabulary
+| `language` | Optional language identifier, required in practice for tokens produced by embedded delegation
+| `recovered` | Optional boolean marking a recovered span
+|===
+
+=== Byte-covering invariants
+
+A corpus MUST satisfy the following invariants for every case:
+
+. the first token's `offset` MUST be 0;
+. every token's `length` MUST be a positive integer;
+. for every token after the first, `offset` MUST equal the previous token's `offset` plus its `length`; there MUST be no gap and no overlap;
+. every token's `offset` plus `length` MUST NOT exceed the input's byte length;
+. the sum of token lengths MUST equal the UTF-8 byte length of `input`;
+. every token's `role` MUST exist in the vocabulary, and every modifier MUST exist in the vocabulary;
+. each token's `line` and `column` MUST be consistent with its `offset` under the runtime's position rules, including for CRLF input and multi-byte UTF-8 characters.
+
+The validator enforces invariants 1 through 6 by walking the token list: a token whose `offset` differs from the running cursor is a gap or overlap; a non-positive or non-integer length is invalid; an unknown role or modifier is an error; and a final cursor that differs from `input.bytesize` is a coverage error. Corpus construction verifies the same contiguity and reconstruction before writing a golden.
+
+=== Inputs, goldens, and checksum pins
+
+The input fixtures live in `corpus/cases.json`, a JSON array of objects with `name`, `tags`, and `input` (and optional `entry`). The golden document `corpus/corpus.json` adds `kind`, `schema_version`, `language`, `artifacts`, and the per-case `tokens`. The builder reads the cases file, tokenizes each input with the reference engine, verifies contiguity and byte-length reconstruction, and writes the corpus with:
+
+* `artifacts.grammar_checksum` equal to the compiled `<id>.parg.json` package checksum;
+* `artifacts.semantics_checksum` equal to the compiled `<id>.smls.json` package checksum.
+
+A corpus is stale if either pinned checksum differs from the compiled package pair. The validator reports a stale corpus checksum as an error. Generated goldens MUST be produced from the sealed compiled packages, not from a development source snapshot, and the resulting document is reviewed as data before it is accepted.
+
+Recovery cases (tag `recovery`) cover malformed and incomplete inputs such as trailing garbage, unterminated strings, and unclosed containers. Their goldens record the deterministic recovered spans, including `recovered` markers where used, and the optional diagnostics. Embedded cases (tag `embedded`) exercise an outer grammar delegating a region to a nested language; their tokens carry the `language` of the inner token. Inputs covering UTF-8 and CRLF are tagged `utf8` and `crlf`. Tags from the vocabulary are the only permitted tags.
+
+== Validation of language directories
+
+The language validator (`grammars/tools/validate_language.rb`) checks one language directory and its build pairing. Its options include `--language-dir`, `--vocabulary`, `--schema-dir`, and `--build-dir`; the build directory defaults to `build/artifacts/languages` or the `SEMALUME_BUILD_DIR` environment variable. It reports errors and warnings separately and exits non-zero when any error remains.
+
+[cols="3,4",options="header"]
+|===
+| Check area | Rules
+| Manifest | Has `manifest.json`; required fields `kind`, `schema_version`, `id`, `title`, `version`, `entries`, `artifacts`, `service_model`, `provenance`, `license`; `kind` equals `semalume.language`; `schema_version` equals `1.0.0`; `id` matches the language identifier pattern; `service_model.capabilities.highlighting` is present
+| Provenance | `upstream`, `upstream_version`, `upstream_class`, and `license` are non-empty; `pygments_notice` is recorded; a provenance license without MIT for a Rouge-derived language is a warning
+| Source tree hygiene | No compiled or retired files (`*.parg.json`, `*.smlc`, `*.smlt`, `*.smla`, `*.smlf`, `*.semalume`, `*.semalume.json`) in the language directory; `artifacts.classification` is rejected as retired
+| Source references | `artifacts.grammar` names a `.parg` source and `artifacts.semantics` names a `.smls` source; both sources exist; declared `source_hash` values equal the SHA-256 digests of the source files
+| Compiled pairing | Compiled `.parg.json`, `.smls.json`, and `.package.json` exist in the build directory; semantics `kind` is `semalume.semantics`; semantics language equals the language id; semantics grammar checksum and source hash match the compiled grammar; source file names and hashes match the DSL sources; a missing compiled pair is a warning directing a build
+| Vocabulary | Every compiled binding role and modifier is in the vocabulary
+| Corpus | Corpus language and schema match; `grammar_checksum` and `semantics_checksum` match the compiled packages; `artifacts.classification_checksum` is rejected as retired; token offsets cover input bytes; token lengths are positive; roles and modifiers are in the vocabulary
+|===
+
+A validator MUST NOT write to, reformat, or rebuild the directory it validates. A missing compiled package pair is a warning because the data directory is a separate build output; stale checksums, missing required fields, mismatched sources, and unknown vocabulary members are errors.
+
+== Cross-runtime replay
+
+The Semalume platform provides four runtimes: the Rust reference engine (`semalume-rs`), a Ruby/Magnus native extension (`semalume-ruby`), a Python/PyO3 extension (`semalume-python`), and a TypeScript/wasm package (`semalume-ts`). A runtime conforms to the replay contract when, given the same compiled grammar and semantics packages, the same input, and the same entry, it produces a canonical token stream byte-identical to the corpus golden.
+
+Comparison is made over canonical JSON: objects with keys sorted, arrays in order, and compact serialization with no insignificant whitespace. The replay tool parses each runtime's output and re-serializes the token array canonically before comparing it to the canonically serialized golden token array. A runtime MUST NOT special-case a grammar, normalize away a difference, or emit a non-deterministic field in the token stream.
+
+=== Embedded closure
+
+Before replay, the tool computes the embedded-language dependency closure from the compiled semantics packages and passes it to every runtime. The closure resolves sibling `<nested>.parg.json` and `<nested>.smls.json` packages recursively from the build directory, without cycles. Each runtime constructor receives the outer grammar and semantics JSON and the embedded list, where each entry carries the nested language identifier, grammar JSON, and classification JSON. Embedded cases in the corpus exercise this path, and inner token language fields are compared like any other token field.
+
+=== Replay tool and receipt
+
+The replay CLI is `grammars/tools/replay_runtimes.rb`. Options include `--languages-dir`, `--build-dir`, `--semalume-rs`, `--ruby-root`, `--python-root`, `--ts-root`, `--language` (comma-separated), and `--receipt`. By default it selects every language directory that has `corpus/corpus.json` and runs the runtime list `rust`, `ruby`, `python`, `typescript`.
+
+The receipt has `kind` `semalume.runtime-replay-receipt` and `schema_version` `1.0.0`, and contains:
+
+[cols="2,4",options="header"]
+|===
+| Field | Content
+| `kind` | `semalume.runtime-replay-receipt`
+| `schema_version` | `1.0.0`
+| `runtimes` | Ordered list of runtime names replayed
+| `languages` | Object keyed by language id; each value has `cases` and `embedded`
+| `languages.<id>.cases` | Object keyed by case name with `match` (boolean) and `mismatched_runtimes` (array of runtime names)
+| `languages.<id>.embedded` | Array of embedded language identifiers in the computed closure
+|===
+
+The replay exits non-zero if any runtime mismatches any case, and reports the language, case, runtime, and a preview of the diverging stream. A passing run reports that all runtimes replayed the languages byte-identically. A runtime change is not conformant until the full corpus replays without mismatches on all four runtimes, and the receipt is stored beside the other conformance receipts.
+
+== End-to-end Rouge parity
+
+Semalume ports languages and themes from Rouge 5.1.0. Because Semalume's token taxonomy and class names differ from Rouge's, parity is proved on rendered output rather than on internal token names: the comparator renders each golden case with both pipelines and compares the effective visual style of every source character.
+
+The comparator `grammars/tools/validate_render_e2e.rb` runs Rouge's lexer and CSS theme on the one side, and the Semalume engine's compiled grammar and semantics plus compiled `.smlt` theme on the other. It parses the emitted HTML into per-character class stacks, decodes entities, parses the emitted CSS into a class-to-style map and a root style, and computes each character's effective style by starting from the root style and merging the style of each class in the character's stack.
+
+=== Comparison rules
+
+* The style properties compared are `foreground`, `background`, `bold`, `italic`, and `underline`, normalized to a common representation: three-digit hex colors are expanded to six digits, `transparent` background is normalized to absent, and absent boolean properties are false.
+* The visible text of both renderings MUST equal the input with carriage returns removed. Both sides are compared without CR characters because browsers normalize CRLF line endings while the lossless Semalume stream preserves carriage returns; a text difference is a `text-mismatch` failure.
+* A style difference is reported as a `style-mismatch` spanning the first and last differing characters with the text, Rouge style, and Semalume style.
+* Cases tagged `recovery` are architectural differences, not failures. Rouge continues tokenizing malformed input with best-effort regex states; Semalume marks uncovered spans as invalid or recovered. Their differences are accumulated in the receipt's recovery counters and recorded under the language's `recovery_differences`.
+* A non-recovery style mismatch is accepted only if it matches an entry in the language's `intentional-differences.json`. That document has `kind` `semalume.intentional-differences`, `schema_version` `1.0.0`, `language`, and a `differences` array whose entries may restrict by `case`, `text`, and `themes` and MUST carry a `reason`. Matched mismatches are recorded as intentional differences in the receipt with their character counts; any remaining mismatch fails the run.
+* Themes are the compiled theme set extracted from Rouge (25 base themes: the 13 Rouge theme classes plus light and dark variants). Only themes with a Rouge counterpart are compared; derived flavor themes have no Rouge counterpart and are covered by flavor validation (SML 3).
+
+=== Parity receipts and gates
+
+The comparator writes a receipt with `kind` `semalume.render-e2e-receipt`, `schema_version` `1.0.0`, `tool`, `rouge_version`, `languages`, and `totals`. `rouge_version` records the installed Rouge version and MUST be 5.1.0. `languages.<id>` records per-theme case and mismatch counts plus `recovery_differences`, `intentional_differences`, and mismatching case reports. `totals` includes `cases`, `theme_runs`, `chars`, `mismatched_chars`, `mismatch_runs`, `recovery_mismatched_chars`, `recovery_mismatch_runs`, `intentional_mismatched_chars`, and `intentional_mismatch_runs`. The comparator exits non-zero when any non-recovery, non-intentional mismatch remains.
+
+For a language to pass the parity gate it MUST have zero real mismatches across the base theme set, with every intentional difference documented and reasoned, and every recovery difference recorded. Intentional differences MUST describe a semantic improvement or a corrected classification, not be used to hide unexplained styling drift. The same compiled language packages and theme packages used for parity are those replayed by the runtimes; the comparator MUST NOT use special-case rendering paths for particular languages.
+
+== Language ledger and porting status
+
+Porting progress is tracked in a ledger whose rows are upstream lexers or themes. Only the following statuses may be used:
+
+[cols="2,4",options="header"]
+|===
+| Status | Meaning
+| `pending` | Not started
+| `in-progress` | Analysis or drafting underway
+| `partial` | Some constructs ported; a gap list is required
+| `ported` | All completion criteria met and reviewed
+| `blocked-syntax` | Cannot be expressed with current PARG or Semalume features; owner escalation is required
+| `blocked-license` | License or provenance unresolved
+| `deprecated` | Retained for traceability only
+|===
+
+`ported` is a terminal, reviewed status. It requires compiled and verified sources, a manifest and provenance, a corpus with byte-covering goldens, byte-identical four-runtime replay, end-to-end parity with zero real mismatches or documented intentional differences, and no unexplained gaps. A language is not `ported` because one happy-path fixture passes.
+
+`blocked-syntax` is terminal only when the blocking feature gap is recorded and escalated to the owner, for example in the PARG gaps record; the escalation MUST name the construct and the required language feature. `blocked-license` requires an escalated licensing decision before files enter a public repository. A non-terminal status MUST state the remaining work. Ledger statuses are claims about evidence and MUST be updated in the same change that supplies the evidence.
+
+== Benchmarks
+
+Benchmark results are published as machine-readable receipts, never as unqualified claims. The harness (`grammars/tools/benchmark.rb`) measures the four Semalume runtimes and baseline engines on the same input, on the same machine, in the same run.
+
+=== Benchmark receipt structure
+
+A benchmark receipt has `kind` `semalume.benchmark-receipt` and `schema_version` `1.0.0`:
+
+[cols="2,4",options="header"]
+|===
+| Field | Content
+| `kind` | `semalume.benchmark-receipt`
+| `schema_version` | `1.0.0`
+| `language` | Language identifier of the measured input
+| `input` | Object with `path`, `bytes`, and `sha256` of the input file
+| `iterations` | Number of timed iterations
+| `warmup` | Number of untimed warmup iterations (3 in the harness)
+| `host` | Platform and toolchain versions: `platform`, `ruby`, `rust`, `node`, `python`
+| `results` | Object keyed by engine name; each has `engine`, `kind`, `iterations`, `elapsed_ns`, `tokens`, `bytes`, and `per_iteration_us`; a parser entry may add `errors`
+| `skipped` | Object mapping skipped engine names to the first line of the failure reason
+| `ratios_vs_rust` | Object mapping engine names to `per_iteration_us` divided by the Rust engine's value
+| `note` | Explanation of the measurement method and the meaning of `kind`
+| `waiver_or_plan` | Object with `status` and `details` explaining where Semalume trails and what is planned or waived
+|===
+
+The harness records an engine `kind` for every result: Semalume's Rust, Ruby/Magnus, Python/PyO3, and TypeScript/wasm runtimes are `highlighter`; Rouge and Pygments are `lexer`; the Ruby Prism parser and tree-sitter-json are `parser`; PrismJS is `highlighter`; Lezer JSON is `parser+highlight`. A missing baseline is recorded under `skipped` with its error, not silently omitted.
+
+=== Fair comparison rules
+
+* All engines run in the same harness invocation on the same runner against the same input bytes; the receipt records the input path, byte count, and SHA-256.
+* Every engine is warmed up before timing; the harness performs three warmup calls.
+* Timing is in-process wall time per iteration over the recorded iteration count; `per_iteration_us` is derived from total elapsed nanoseconds divided by iterations.
+* Comparisons are made within the same `kind`. Parser-only and parser-plus-highlight baselines measure different work from a highlighter; the receipt records `kind` so a reader can see the distinction, and the note explains it.
+* Where Semalume trails a baseline, the measured ratio is recorded and a `waiver_or_plan` entry is required; the receipt MUST NOT claim parity that the measurement does not support. The current receipt notes that the Rust engine is a generic PARG artifact interpreter and that compiled hot-path codegen and zero-copy artifact loading are not yet enabled.
+* Reports MUST be reproducible: same runner, same input checksum, same iterations and warmup. Comparing numbers across unrelated machines without disclosure is not a valid conformance claim. Benchmark inputs are versioned fixtures (for example `grammars/benchmarks/json-large.json`, 35,417 bytes).
+
+An illustrative excerpt from the recorded JSON receipt, with iterations 25 and warmup 3, is:
+
+[cols="2,2,3,2",options="header"]
+|===
+| Engine | Kind | per_iteration_us | Ratio vs Rust
+| rust | highlighter | 46257.42 | 1.0
+| ruby-magnus | highlighter | 64874.96 | 1.4
+| python-pyo3 | highlighter | 62084.41 | 1.34
+| typescript-wasm | highlighter | 58875.61 | 1.27
+| rouge | lexer | 17595.76 | 0.38
+| pygments | lexer | 4639.12 | 0.1
+| prismjs | highlighter | 3547.37 | 0.08
+| tree-sitter-json | parser | 1968.96 | 0.04
+| lezer-json | parser+highlight | 4505.88 | 0.1
+|===
+
+The numbers are recorded with their `kind` and with the receipt's `waiver_or_plan`; they are not a claim that one kind performs the same work as another.
+
+== Final sweep and receipts
+
+The final sweep (`grammars/tools/final_sweep.rb`) walks every language directory in sorted order, runs the language validator for each, and unless `--skip-replay` is given runs the cross-runtime replay for every language that has a corpus. It writes a receipt with `kind` `semalume.final-sweep-receipt`, `schema_version` `1.0.0`, `languages` keyed by language id with `valid`, `valid_message`, and when replayed `replay_ok` and `replay_message`, and `totals` with `languages`, `valid`, `replay_ok`, `replay_skipped`, and `failed`. It exits non-zero when any language fails validation.
+
+Protocol conformance is evidenced by its own receipts: the LSP conformance tool records `kind` `semalume.lsp-conformance-receipt` with `lsp_target` `3.18` and `lsp319_gated` true, and the Semalume Model Protocol tool records `kind` `semalume.smp-conformance-receipt` with `protocol` `smp` and `protocol_version` `1.0.0`; each records `checks`, `passed`, `failures`, and per-check results. Protocol semantics are specified in SML 10.
+
+Receipts are reusable only when their inputs are identified: package checksums, corpus pins, engine versions, tool paths, Rouge version, and host versions are recorded. A receipt whose recorded checksums no longer match the packages on disk, or whose tool changed, MUST be regenerated rather than cited. Reviewers check that a receipt's evidence supports the ledger status claimed, that intentional differences have semantic reasons, that recovery differences are not reported as passes of parity, and that benchmark claims stay within the measured `kind` and recorded ratios.
+
+== Conformance
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as described in RFC 2119.
+
+=== Corpus conformance
+
+A conforming corpus MUST match the `semalume.corpus` schema and `schema_version` `1.0.0`, MUST pin the checksums of the compiled grammar and semantics packages it was generated against, MUST satisfy the byte-covering invariants of Clause 6 for every case, MUST use only vocabulary roles and modifiers and allowed tags, and MUST label recovery and embedded cases with the corresponding tags. Its goldens SHOULD be generated from the sealed package pair with the reference engine and reviewed as data.
+
+=== Validator conformance
+
+A conforming validator MUST perform the checks of Clause 7, MUST report errors and warnings separately, MUST verify source hashes and compiled-package pairing and corpus checksum pins, and MUST exit non-zero on errors. It MUST NOT modify the validated tree.
+
+=== Runtime conformance
+
+A conforming runtime MUST reproduce the corpus golden token stream canonically byte-identically for every case, MUST accept and apply the embedded closure, MUST reject unverified or mismatched packages, and MUST NOT special-case a language or normalize away a mismatch. Its replay evidence MUST be recorded in a `semalume.runtime-replay-receipt` with the full runtime list and per-case results.
+
+=== Comparator conformance
+
+A conforming end-to-end comparator MUST use the pinned Rouge version, compare effective per-character styles under the normalization rules of Clause 9, treat recovery differences architecturally, accept only reasoned intentional differences, fail on real mismatches, and record a `semalume.render-e2e-receipt`.
+
+=== Benchmark reporting conformance
+
+A conforming benchmark report MUST use the receipt structure of Clause 11, MUST record input checksum and host toolchain versions, MUST warm up, MUST record each engine's `kind`, MUST compare only within a kind, MUST record skipped baselines with reasons, and MUST include a `waiver_or_plan` where measured performance trails. It MUST NOT state parity or superiority unsupported by the receipt.
+
+=== Ledger conformance
+
+A conforming ledger MUST use only the statuses of Clause 10, MUST state remaining work for non-terminal rows, MUST escalate `blocked-syntax` and `blocked-license` rows to the owner with the blocking construct or license question named, and MUST mark `ported` only when the corpus, validation, four-runtime replay, and parity evidence are present and reviewed.

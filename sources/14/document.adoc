@@ -1,0 +1,338 @@
+= SML 14: Semalume provenance, licensing, and release policy
+:docnumber: 14
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: Semalume provenance, licensing, and release policy
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the model-driven syntax-highlighting platform. It specifies the provenance records that Semalume language definitions and themes must carry for their upstream sources, the license and notice obligations attached to Rouge and Pygments material, the immutable chain from DSL source to compiled package to corpus and consumer, the review and governance discipline for language and theme changes, and the release, versioning, and deprecation policy for Semalume packages. PARG grammar sources and compiled PARG artifacts are specified by Parsanol PN 1 and PN 2; model declarations and serialization are specified by LutaML RS 3001, RS 3006, and RS 3010. Those specifications are cited rather than restated.
+
+== Introduction
+
+Semalume language definitions and themes are derived from an upstream corpus, principally Rouge 5.1.0 lexers and themes and the Pygments material that Rouge adapted. A derived work is trustworthy only when its origin is recorded, its license and notices are preserved, and every compiled artifact can be traced back to the exact authored source that produced it. The same discipline extends to releases: a published Semalume package must be reproducible from recorded sources, its checksum must be immutable, and its version must be chosen and published through an owner-controlled process rather than by a tool or an individual editor.
+
+This document specifies three linked obligations. First, provenance and licensing: every ported language manifest and every compiled theme carries a machine-readable provenance record with upstream identity, version, checksum, license, attribution, and notice fields. Second, immutability and auditability: the DSL source, its source hash, the compiled package checksum, the language package index, the corpus checksum pins, and the consumer index form one verifiable chain, and compiled packages are never hand-edited. Third, governance and release: changes flow through reviewable branches and pull requests, ledger statuses are terminal only with evidence, releases are built by the release workflow against recorded gates, and commit and release identities are real.
+
+== Scope
+
+This document specifies:
+
+* the provenance fields required in language manifests and their policy meaning, and the provenance fields of compiled themes and derived themes;
+* attribution wording, `pygments_notice`, and the license and notice preservation obligations for Rouge (MIT) and Pygments (BSD-2-Clause) material, including third-party sources such as ASN.1 via Pygments;
+* the immutable source-to-artifact checksum chain, source hashes, compiled checksums, corpus pins, package indexes, rebuild determinism, and verification procedures;
+* governance and review requirements for language and theme contributions, source-of-truth discipline, the treatment of intentional differences, and the porting ledger's terminal statuses;
+* versioning, release workflow, immutability, deprecation, and release-gate requirements, including downstream integration checks and positive content assertions;
+* auditability and conformance obligations that close the supply chain from DSL source to consumer.
+
+This document does not specify:
+
+* the PARG grammar language or artifact format (Parsanol PN 1, PN 2);
+* model declarations and JSON or XML serialization (LutaML RS 3001, RS 3006, RS 3010);
+* package layout and consumer resolution (SML 9);
+* corpus, replay, parity, and benchmark receipt formats (SML 13);
+* the licensing terms themselves; the MIT License and the BSD 2-Clause License are referenced as the upstream terms, not restated.
+
+== Normative references
+
+The following documents are referred to in the text in such a way that some or all of their content constitutes requirements of this document.
+
+Parsanol specifications::
+
+* PN 1 — PARG — The Parsanol grammar language
+* PN 2 — The PARG artifact format
+* PN 7 — Conformance protocol: corpora, promotion, and the pending ledger
+
+LutaML specifications::
+
+* RS 3001 — LutaML Language
+* RS 3005 — Model Collection
+* RS 3006 — XML Namespaces
+* RS 3010 — LML declarations
+
+Semalume specifications::
+
+* SML 1 — Semalume architecture, terminology, and model layers
+* SML 3 — The Semalume theme language (`.slt`) and `semalume.theme` package
+* SML 9 — Semalume packages, manifests, build layout, and data distribution
+* SML 13 — Semalume conformance, corpora, runtime parity, and benchmarking
+
+External references::
+
+* Rouge 5.1.0 — the pinned upstream lexer and theme reference
+* Pygments 2.20.0 — the upstream source for Pygments-derived material
+* MIT License — the Rouge license
+* BSD 2-Clause License — the license of Pygments-derived material
+
+For undated references and external references, the edition or version cited in the provenance record applies.
+
+== Terms and definitions
+
+For the purposes of this document, the following terms and definitions apply.
+
+provenance record:: The machine-readable upstream attribution stored in a language manifest's `provenance` object or a compiled theme package's `provenance` object.
+
+upstream:: The source project from which a language or theme is derived, for example `rouge` or `pygments`, recorded in `upstream`.
+
+upstream checksum:: The SHA-256 checksum of the pinned upstream distribution archive, recorded as `sha256:` followed by 64 hexadecimal digits.
+
+attribution:: A human-readable sentence, recorded in `attribution`, stating the upstream project, version, and license treatment.
+
+notice:: A copyright and license notice from an upstream project that a derived work must preserve, for example the MIT notice of Rouge and the BSD-2-Clause notice of adapted Pygments material.
+
+deviations:: The documented semantic differences from the upstream behavior, recorded as an array of strings in the provenance record.
+
+intentional difference:: A rendered style difference accepted by the end-to-end comparator for a named case and theme (SML 13).
+
+source file hash:: The `sha256:` digest of an authoring DSL file's bytes.
+
+artifact checksum:: The `sha256:` digest of a compiled package's canonical envelope excluding its checksum fields.
+
+checksum chain:: The sequence of identities from DSL source file hash through compiled package checksum and package index to corpus checksum pin and consumer configuration.
+
+immutable artifact:: A compiled package whose bytes and checksum never change after sealing; a change requires a new build and a new checksum.
+
+derived theme:: A theme whose source declares `extends "<base-theme>"` and which compiles to a complete resolved `semalume.theme` package with `extends` recorded.
+
+ledger status:: A porting or review state, one of `pending`, `in-progress`, `partial`, `ported`, `blocked-syntax`, `blocked-license`, or `deprecated`.
+
+release workflow:: The owner-configured automation that builds and publishes release artifacts after the required gates pass, taking the release version as an explicit input.
+
+== Provenance for language manifests
+
+Every language manifest whose language is derived from an upstream source MUST carry a `provenance` object. The manifest schema (`kind` `semalume.language`) requires `upstream`, `upstream_version`, `upstream_class`, and `license`; the registry manifests record the following fields for a Rouge port:
+
+[cols="2,3",options="header"]
+|===
+| Field | Example and requirement
+| `upstream` | `rouge`; the upstream project identifier
+| `upstream_version` | `5.1.0`; the pinned upstream release
+| `upstream_checksum` | `sha256:8001ffae...`; the checksum of the pinned upstream archive
+| `upstream_class` | `Rouge::Lexers::JSON`; the upstream lexer class
+| `upstream_file` | `lib/rouge/lexers/json.rb`; the upstream source file path
+| `upstream_tag` | `json`; the upstream lookup tag consumed by the Rouge parity comparator (SML 13)
+| `license` | `["MIT", "BSD-2-Clause"]`; licenses of the upstream material
+| `attribution` | Human-readable attribution sentence, below
+| `pygments_notice` | Boolean; whether Pygments BSD-2-Clause notice obligations apply
+| `ported_by` | Name of the accountable porter
+| `ported_at` | ISO date of the port
+| `deviations` | Array of documented semantic deviations; empty when none
+|===
+
+A complete example, as carried by the `json` language manifest, is:
+
+[source,json]
+----
+"provenance": {
+  "upstream": "rouge",
+  "upstream_version": "5.1.0",
+  "upstream_checksum": "sha256:8001ffae9559271e42f1b3922befd24fbaf4ffdb05a36c365b8d2a913cb7755a",
+  "upstream_class": "Rouge::Lexers::JSON",
+  "upstream_file": "lib/rouge/lexers/json.rb",
+  "upstream_tag": "json",
+  "license": ["MIT", "BSD-2-Clause"],
+  "attribution": "Port based on Rouge 5.1.0 (MIT); adapted Pygments material under BSD-2-Clause.",
+  "pygments_notice": true,
+  "ported_by": "Ronald Tse",
+  "ported_at": "2026-12-16",
+  "deviations": []
+}
+----
+
+The language manifest also carries a top-level `license` value (a string or an array of strings), which for Rouge-derived languages is the array `["MIT", "BSD-2-Clause"]`. The manifest schema's provenance object is closed: the fields listed in the schema are `upstream`, `upstream_version`, `upstream_checksum`, `upstream_class`, `upstream_file`, `license`, `attribution`, `pygments_notice`, `ported_by`, `ported_at`, and `deviations`. A field recorded outside that set, such as `upstream_tag` in the current registry manifests, is an additive provenance field and requires a corresponding schema revision; validators MUST report unknown provenance fields rather than ignore them.
+
+The validator enforces that `upstream`, `upstream_version`, `upstream_class`, and `license` are present and non-empty and that `pygments_notice` is recorded. For a Rouge-derived language whose provenance license does not include MIT, the validator emits a warning that the MIT notice should be carried. `ported_by` identifies an accountable person, and `ported_at` records the date of the port; both are required by policy even where the schema makes them optional.
+
+`deviations` documents intentional semantic differences from the upstream lexer, each with its reason. A port with no deviations records an empty array. A deviation MUST describe a semantic decision (for example, following a grammar standard where the upstream regex is looser), not an unexplained omission. Deviations are distinct from the rendered intentional differences recorded during parity comparison (SML 13), though the same decision often produces both.
+
+== Provenance for themes and derived themes
+
+A base theme source (`.slt`) declares a `provenance` block, and the compiler requires one; compilation emits it as the `provenance` object of the `semalume.theme` package. Theme provenance records:
+
+[cols="2,3",options="header"]
+|===
+| Field | Content
+| `upstream` | `rouge`
+| `upstream_version` | `5.1.0`
+| `upstream_checksum` | Checksum of the pinned upstream archive, identical to the language provenance value
+| `rouge_name` | The upstream theme name, for example `github`
+| `rouge_class` | The upstream theme class, for example `Rouge::Themes::Github`
+| `source_file` | The upstream theme source path, for example `lib/rouge/themes/github.rb`
+| `extraction` | The extraction tool path, for example `themes/tools/extract_rouge_themes.rb`
+| `extracted_at` | Date of extraction
+| `license` | `["MIT", "BSD-2-Clause"]`
+| `attribution` | Human-readable attribution sentence
+| `pygments_notice` | Boolean notice obligation
+|===
+
+The base theme set of 25 themes is extracted from Rouge 5.1.0 by the theme extractor, and the extractor writes the provenance block into each source. A theme port additionally records the selector's `source_token` when the selector originates from a Rouge token class, and the shared mapping `themes/mapping/rouge-tokens.tsv` records the Rouge token taxonomy to Semalume semantic role mapping. Those mappings preserve the derivation history at selector granularity without making presentation data part of any grammar or semantics source.
+
+A derived theme (a document-style flavor) is a `.slt` source that starts with `extends "<base-theme>"` and overrides named styles, selectors, modifiers, or media settings. Compilation merges the base theme's resolved selectors deterministically and emits a complete `semalume.theme` package with `extends` recorded as the base theme identifier and with `provenance` inherited from the base theme. The derived theme therefore does not declare a separate provenance block, and its provenance chain is the derived theme id, its recorded `extends` base theme, and the base theme's upstream provenance. A consumer that displays provenance for a derived theme MUST follow that chain to the base theme's record. A derived theme cycle is a compile error.
+
+== Licensing and notice obligations
+
+Rouge is distributed under the MIT License and includes material adapted from Pygments under the BSD 2-Clause License. A Semalume port of a Rouge lexer or theme must therefore preserve both notices where applicable: the MIT notice of Rouge and the BSD-2-Clause notice of adapted Pygments material. The provenance fields `license` and `pygments_notice` record that obligation machine-readably: a `pygments_notice` value of `true` means the Pygments BSD-2-Clause notice MUST be preserved alongside the derived work.
+
+The registry uses the following attribution wording conventions:
+
+* Languages ported from Rouge: `Port based on Rouge 5.1.0 (MIT); adapted Pygments material under BSD-2-Clause.`
+* Themes extracted from Rouge: `Rouge theme by its upstream authors; adapted Pygments material under BSD-2-Clause`.
+* A language ported directly from Pygments, without a Rouge lexer, records `upstream` `pygments`, the Pygments version, the Pygments class and file, and a license array of `["BSD-2-Clause"]`, with attribution such as `Port based on Pygments 2.20.0 Asn1Lexer (BSD-2-Clause).`
+
+The ASN.1 language is the reference case of a direct Pygments-derived language: it is a port of the Pygments 2.20.0 `Asn1Lexer` (`pygments/lexers/asn1.py`, class `pygments.lexers.Asn1Lexer`), with `upstream` `pygments`, `upstream_version` `2.20.0`, `upstream_checksum` of the pinned Pygments distribution, `upstream_tag` `asn1`, license `["BSD-2-Clause"]`, `pygments_notice` `true`, and three recorded deviations. Its manifest provenance follows the same structure as a Rouge port, with only the upstream identity and license array differing.
+
+License and notice obligations are concrete:
+
+* Each repository that redistributes derived language or theme material MUST carry the full license texts and notices for the upstream licenses that apply (MIT for Rouge; BSD-2-Clause for Pygments material), alongside its own license.
+* Release artifacts and distributed data directories MUST include or preserve those notices; a build or packaging step MUST NOT strip provenance, attribution, or notice material from compiled packages, manifests, or bundled data.
+* Compiled packages carry their source provenance: language package indexes include the manifest provenance object (SML 9), and compiled theme packages include the theme provenance object. Removing or altering provenance in a derived package is not a permitted optimization.
+* Attribution strings are factual and stable. They identify the upstream project, pinned version, and license treatment; they MUST NOT claim endorsement or authorship by the upstream project.
+* If a source has unclear or incompatible licensing, the port MUST NOT be published: the ledger records `blocked-license`, the entry stays visible, and the question is escalated to the owner. Files MUST NOT be copied into a public repository until the license path is documented.
+
+The upstream reference is read-only. Contributors MUST NOT fork a third-party repository, file issues or pull requests against it, or push porting branches to third-party remotes as part of Semalume work. Provenance records and license-cleared derived sources are created inside Semalume repositories; the upstream tree is consulted, not modified.
+
+== The immutable source-to-artifact chain
+
+Every compiled package is the deterministic output of recorded sources. The checksum chain from authoring source to consumer is:
+
+. DSL source file (`<id>.parg`, `<id>.smls`, `<theme>.slt`, `<id>.smlf`) with a source file hash (SHA-256 of the file bytes);
+. the manifest's `artifacts` source references recording the DSL source path and its `source_hash` (SML 9);
+. the compiled package pair: `<id>.parg.json` (Parsanol envelope per PN 2, with its `checksum`, `byte_checksum`, and embedded `source_hash`) and `<id>.smls.json` (`kind` `semalume.semantics`, whose `source.hash` is the `.smls` file digest and whose `grammar` object records the paired grammar file, entry, `checksum`, and `source_hash`);
+. the language package index `<id>.package.json`, which records for each artifact the compiled `path`, `checksum`, `source_file_hash`, and (for grammar) `source_hash`;
+. the corpus, whose `artifacts.grammar_checksum` and `artifacts.semantics_checksum` pin the compiled package checksums;
+. the build indexes (`languages/index.json`, the theme build index) and the consumer's recorded pins.
+
+Each link is verifiable without trusting the preceding one:
+
+* **Source verification.** A PARG compiled envelope embeds the grammar source. `verify_source!` recomputes the SHA-256 digest of the embedded source and compares it with the envelope's `source_hash`, raising an error on mismatch. The semantics compiler invokes this verification on every grammar source it loads, and the PARG compiler does so for each semantics source it compiles.
+* **Checksum verification.** `GrammarArtifact` recomputes the envelope checksum over the canonical serialization excluding `checksum` and `byte_checksum` and raises on mismatch. The semantics artifact validator recomputes the `semalume.semantics` checksum excluding `checksum`, checks `kind` and `schema_version`, checks that `vocabulary_version` matches the vocabulary, checks that each binding role and modifier exists in the vocabulary, checks the paired grammar's checksum and `source_hash` against the compiled grammar, checks the grammar entry and each selector against the grammar captures, and checks the semantics source hash against the `.smls` source when it is present next to the artifact.
+* **Manifest source references.** The manifest `artifacts.grammar.source_hash` and `artifacts.semantics.source_hash` MUST equal the SHA-256 digests of the DSL source files. The validator compares them directly.
+* **Pairing checks.** The compiled semantics package's `grammar.checksum` MUST equal the compiled PARG package checksum; `grammar.file` MUST be `<id>.parg`; `grammar.source_hash` MUST equal the grammar source hash; `source.file` MUST be `<id>.smls`; `source.hash` MUST equal the semantics source file hash. The language package index and the corpus pins MUST agree with the same compiled checksums.
+* **Corpus pins.** A corpus whose `grammar_checksum` or `semantics_checksum` differs from the compiled package is stale and is an error, not a warning.
+* **Index agreement.** The language build index maps each language id to its `grammar_checksum` and `semantics_checksum`; these entries MUST agree with the language package index and the packages.
+
+The checksum algorithm and canonicalization are shared with Parsanol's artifact convention: canonical JSON with recursively key-sorted objects, no insignificant whitespace, UTF-8 strings, and integers only; a checksum is `sha256:` followed by the lowercase hex digest of the canonical form with the excluded top-level fields removed (default exclusion: `checksum`; for PARG artifacts, `checksum` and `byte_checksum`). Where a model is declared in LML, its declaration and serialization follow LutaML RS 3001, RS 3006, and RS 3010; those mappings are not redefined in this document.
+
+Compiled packages are immutable. No compiled JSON package, checksum, or corpus golden is edited by hand to make a check pass. A change starts in the DSL source or the tooling; the package is rebuilt; the semantic diff of the golden and the checksum change are reviewed; and the corpus is regenerated with the documented builder. Rebuilding from the same source tree, vocabulary, and compiler version MUST be byte-identical; CI verifies that a fresh build reproduces the committed checksums. A differing rebuild fails review rather than being accepted as a stale binary. Upstream version pins (`upstream_version`, `upstream_checksum`) are upgraded only as a deliberate task with a diff review and regenerated goldens, never as an incidental refresh.
+
+== Governance and review
+
+Changes to languages and themes follow a reviewable path. All changes flow through branches and pull requests; no contributor or automation pushes directly to a default branch, force-pushes a shared branch, or merges without the required review. Files are staged by explicit path and the staged set is checked before a commit; broad staging commands that sweep unrelated local work into a patch are prohibited. Commit messages and pull requests carry the real author identity and MUST NOT contain fabricated identities or AI-attribution footers.
+
+Scope and source-of-truth discipline:
+
+* A language change includes its DSL sources (`.parg`, `.smls`), manifest and provenance changes, rebuilt artifacts or the evidence that the build reproduces the committed checksums, corpus changes, and ledger status updates. A theme change includes the `.slt` source, its provenance, deterministic output snapshots, and accessibility validation.
+* Presentation data MUST NOT appear in grammar or semantics sources. Roles and modifiers in `.smls` and captures in `.parg` are semantic; colors, fonts, named styles, and media settings belong to themes. A change that puts styling values into a grammar or semantics source is out of scope and must be rejected in review.
+* The DSL source is the source of truth. Compiled packages and snapshots are derived outputs. A derived output that disagrees with a rebuild is suspect until the source is fixed.
+* Private planning material, scratch notes, and unpublished internal references MUST NOT be committed to public repositories. Public manifests, corpus descriptions, commit messages, and pull requests use repository-relative paths and public URLs only.
+* Intentional differences from the upstream reference MUST be documented with their reason in the language's intentional-differences record (SML 13). Recording a difference is not a waiver of review: the reason must explain why the Semalume semantic result is correct or why the architectural difference exists (for example, recovery and invalid-span handling).
+* Reviewers verify intent and semantics, not only passing snapshots. A snapshot that matches a misclassified construct is still wrong. A language or theme port is not accepted on one happy-path sample; the evidence required is the validation, replay, and parity results of SML 13.
+
+Ledger and review statuses are the same vocabulary defined in SML 13:
+
+[cols="2,4",options="header"]
+|===
+| Status | Requirement
+| `pending` | Not started; no claim
+| `in-progress` | Work underway; remaining work stated
+| `partial` | Some constructs ported; a gap list is required
+| `ported` | Terminal: all completion criteria met, reviewed, with corpus, four-runtime replay, and parity evidence
+| `blocked-syntax` | Terminal only with owner escalation naming the blocking construct and the required PARG or Semalume language feature
+| `blocked-license` | Terminal only with owner escalation of the license or provenance question
+| `deprecated` | Retained for traceability only
+|===
+
+A row may be marked `ported` only after review confirms the evidence; non-terminal rows must state the remaining work. When a runtime cannot meet the contract, a minimal fixture and a tracking issue accompany an honest non-terminal status rather than a false completion. When a legacy behavior conflicts with the Semalume semantic contract, both are recorded and resolved through specification and issue discussion rather than a local silent patch.
+
+== Versioning, release, and deprecation policy
+
+=== Version identities
+
+Version identity appears in several distinct fields, and each has a scope:
+
+[cols="2,3",options="header"]
+|===
+| Identity | Form and rule
+| Document `schema_version` | Constant `1.0.0` for the manifest, language package, semantics, theme, formatting, corpus, and receipt schemas; a schema change requires a version change and matching validator support
+| DSL language version | The semantics source root carries `semalume_semantics "1.0" language <id> { ... }`; theme and formatting sources carry `semalume_theme "<id>" { ... }` and `semalume_formatting "<id>" { ... }`; the quoted version names the DSL generation the source is written in
+| Vocabulary version | `vocabulary_version` recorded in manifests and compiled semantics packages; MUST match the version of the vocabulary used
+| Language version | The manifest `version`, pattern `major.minor.patch`; breaking changes bump the major component
+| Artifact checksum | `sha256:` digest of the compiled package; identifies an immutable artifact
+| Upstream pin | `upstream_version` and `upstream_checksum`; the pinned upstream release and archive digest
+|===
+
+Additive language features, role refinements, or theme additions may be minor or patch changes under the project's versioning practice, but still require updated checksums, regenerated corpora, and runtime parity tests. Renaming a public rule, role, capture, entry, or artifact kind, changing an artifact schema, or changing token boundaries is a breaking change: it requires a major version bump, migration notes, updated classification rules and themes, and refreshed conformance corpora. Version numbers, release timing, and release versions are owner decisions; contributors and automation propose changes and prepare pull requests but MUST NOT choose or publish a release version unilaterally.
+
+Deprecated and retired surfaces are recorded rather than silently removed. Retired source and package forms — for example `.semalume` semantics sources, `.smlc` artifacts, and `.smla` appearance profiles — are rejected with an explicit diagnostic that names the replacement (`.smls`, `.smls.json`, and derived `.slt` themes). A retired name remains traceable in documentation while the compiler refuses it. The ledger status `deprecated` marks rows retained for traceability only.
+
+=== Release workflow and gates
+
+Release artifacts are produced through the repository's release workflow. Version files, manifests, checksums, and tags are NEVER hand-edited to publish a release. The workflow takes the release version as an explicit input supplied by the owner and derives every artifact from the recorded sources.
+
+A release MUST pass the following gates before publishing:
+
+* all language and theme validation passes (SML 13);
+* every language corpus replays byte-identically on the four runtimes;
+* the end-to-end parity comparator passes with only documented intentional differences and recorded recovery differences;
+* a fresh build reproduces the committed artifact checksums byte-for-byte;
+* provenance and license records are complete for every ported item, and required notices are present in the distributed material;
+* the downstream consumer's integration suite is run against the published dependency set and passes, not against a local source checkout;
+* positive content assertions pass: the rendered artifact is shown to contain its expected elements, tokens, or roles, so a silent empty output or dropped content fails the gate rather than passing vacuously;
+* the release artifacts and their checksums are recorded and immutable.
+
+Publishing is not a side effect of a tool selecting a version. A release workflow MUST NOT invent a version, MUST NOT create a release tag without the owner-supplied version input, and MUST NOT bypass a failing gate. Published artifacts are immutable: the same artifact checksum identifies the same bytes forever, and a changed artifact is a new version with a new checksum. A failed gate is fixed in the source and rebuilt, not waived in the release notes.
+
+=== Identity and automation
+
+Automation commits under a real, configured identity. Fabricated bot names, invented noreply addresses, and AI-attribution trailers or footers are prohibited in commits, pull requests, release notes, and documentation. An existing workflow or script that fabricates an identity is a defect to fix, not a pattern to follow. Automation may prepare branches or pull requests and record receipts; it does not choose versions, push tags, or merge to the default branch without explicit owner direction.
+
+== Auditing the supply chain
+
+The supply chain from DSL source to consumer is auditable when the checksum chain of Clause 8 is intact end to end:
+
+[cols="2,3,3",options="header"]
+|===
+| Step | Evidence | Verified by
+| DSL source | Source file hash recorded in manifest `source_hash` and package `source_file_hash` | Language validator; manifest check
+| Compiled grammar | PARG envelope `checksum`, embedded `source_hash`, `byte_checksum` (PN 2) | `verify_source!`, `GrammarArtifact` checksum verification
+| Compiled semantics | `semalume.semantics` `checksum`, `grammar.checksum`, `grammar.source_hash`, `source.hash`, `vocabulary_version` | Artifact validator; replay setup
+| Language package index | Artifact `path`, `checksum`, `source_file_hash`, `source_hash`; provenance and license | Validator; consumer
+| Corpus | `artifacts.grammar_checksum`, `artifacts.semantics_checksum`, byte-covering tokens | Validator; replay
+| Build indexes | `languages/index.json` grammar and semantics checksums; theme build index checksums | Build verification; consumer
+| Distribution | Data directory contents and checksums; consumer-selected path; read-only data | Consumer verification; distributor contract (SML 9)
+| Receipts | Replay, parity, sweep, and benchmark receipts recording versions, checksums, and counts | Reviewer; release gate
+|===
+
+Data distribution preserves provenance: a consumer receiving a data directory receives the compiled package indexes that carry the provenance records, and any bundled or separately packaged data directory MUST preserve those records. A consumer that records the language package checksums, theme checksums, `upstream_version`, and `upstream_checksum` it was verified against can reconstruct the chain. Loading performs no network requests (SML 9), so the provenance of what is loaded is whatever the verified data directory records.
+
+Reproducibility is the final audit test. Given the recorded DSL sources, vocabulary, compiler version, and pinned upstream references, a rebuild MUST reproduce the same source hashes, artifact checksums, corpus pins, and rendered snapshots. When a rebuild differs, the difference is investigated at the source; neither the compiled artifact nor the recorded checksum is adjusted to absorb it.
+
+== Conformance
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as described in RFC 2119.
+
+=== Provenance conformance
+
+A language manifest or theme package conforms when it carries a provenance record with the required upstream identity, version, class, and license fields, with `upstream_version` and `upstream_checksum` pinning the upstream release, with attribution wording identifying the upstream and license treatment, with `pygments_notice` set truthfully, with `deviations` documenting semantic differences (including an empty array when none exist), and with `ported_by` and `ported_at` recorded. A derived theme conforms when its package records `extends` and inherits the base theme's provenance.
+
+=== Licensing conformance
+
+A conforming port preserves the notices that apply to its upstream material: the MIT notice for Rouge and the BSD-2-Clause notice for adapted Pygments material, or the BSD-2-Clause notice alone for a direct Pygments port such as ASN.1. License texts and notices MUST accompany the derived material in the repository and in distributed artifacts; provenance and attribution MUST NOT be stripped. A port with unresolved licensing MUST NOT be published and MUST be escalated as `blocked-license`.
+
+=== Chain and immutability conformance
+
+A conforming package set satisfies every link of Clause 8: manifest source hashes equal the DSL source digests; compiled PARG envelopes pass embedded-source verification; compiled packages pass checksum verification; the semantics package pairs with the grammar checksum and source hash; the language package index and corpus pins agree with the compiled checksums; build indexes agree with the packages; and a rebuild reproduces the bytes. Compiled packages and goldens MUST NOT be hand-edited.
+
+=== Governance conformance
+
+A conforming contribution flows through reviewable branches and pull requests with a real author identity, contains no presentation data in grammar or semantics sources and no private planning material in public repositories, documents intentional differences with reasons, and records ledger statuses truthfully. Terminal statuses MUST be evidence-backed: `ported` only after validation, the four-runtime replay, and parity evidence are reviewed; `blocked-syntax` and `blocked-license` only with owner escalation.
+
+=== Release conformance
+
+A conforming release is produced by the release workflow from an explicit owner-supplied version, with no hand-edited version files. It MUST pass the gates of Clause 10, including validation, replay, parity, reproducible rebuild, complete provenance and notices, the downstream integration suite against the published dependency set, and positive content assertions. Published artifacts and checksums are immutable, commit and release identities are real, and backward-incompatible changes bump the major version with migration notes and refreshed evidence.

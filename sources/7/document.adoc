@@ -1,0 +1,239 @@
+= SML 7: The Semalume syntax stream, lossless CST, incremental model, and diagnostics
+:docnumber: 7
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: The Semalume syntax stream, lossless CST, incremental model, and diagnostics
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the Semalume model-driven syntax highlighting platform. It specifies the lossless syntax stream (`semalume.cst`), its CST node model and invariants, the incremental document model that keeps streams current, and the diagnostics model with its protocol projections. It cites and does not restate the Parsanol specifications for PARG grammars and artifacts (PN 1, PN 2) and the LutaML specifications for model declarations and JSON/XML mappings (RS 3001, RS 3006, RS 3010).
+
+== Introduction
+
+Semalume represents a source document as two presentation-neutral streams: the flat semantic stream of classification (SML 6) and the syntax stream, a lossless concrete syntax tree (CST) derived from the verified PARG parse. The CST keeps every source byte and its structure: node kinds and fields, paths, byte spans, parent/children links, trivia, recovery and unparsed markers, and stable content-addressed node identifiers. It is the structural view; the semantic stream is the classification view.
+
+This document also specifies the incremental document model — versioned documents, UTF-8-validated edits, Salsa-style revision invalidation over a content-addressed memo table, memo reuse, conservative windowed tokenization with full-fallback reporting — and the diagnostics model with its LSP and SMP projections. The syntax stream and its serialization are an LML model (RS 3001, RS 3010, RS 3006); PARG grammars and artifacts are Parsanol PN 1 and PN 2.
+
+== Scope
+
+This document specifies the `semalume.cst` syntax stream and node model; the lossless reconstruction invariant; parse-shape handling for `parse_shape`, the recovering envelope, and the fast direct parse path; the relationship to PARG artifacts and the semantic stream; the incremental model (versioned documents, `TextChange` edits, revision invalidation, content-addressed memoization, `diff_span`, conservative windowed tokenization, fallback reporting); the diagnostics model (codes, severities, spans, position encodings, recovery, invalid-edit rejection, LSP and SMP projections); and conformance, test scenarios, and examples.
+
+It does not specify PARG (PN 1, PN 2), classification and the semantic stream (SML 2, SML 6), vocabulary (SML 5), presentation (SML 8), protocol framing (SML 10), embedded composition (SML 11), packaging (SML 9), or the conformance harness (SML 13).
+
+== Normative references
+
+Parsanol specifications::
+
+* PN 1 — PARG — The Parsanol grammar language; PN 2 — The PARG artifact format
+
+LutaML specifications::
+
+* RS 3001 — LutaML Language; RS 3006 — XML Namespaces; RS 3010 — LML declarations
+
+Semalume specifications::
+
+* SML 1 — architecture, terminology, and model layers; SML 2 — semantics language and package; SML 5 — vocabulary, roles, and modifiers; SML 6 — semantic stream model and serialization; SML 8 — presentation model and media projections; SML 10 — protocols (LSP 3.18/3.19 and SMP); SML 11 — embedded languages and multilingual streams; SML 13 — conformance, corpora, runtime parity, and benchmarking
+
+Other references::
+
+* RFC 2119 and RFC 8174 — Key words for use in RFCs to Indicate Requirement Levels; Unicode Standard — UTF-8, UTF-16, and UTF-32; Language Server Protocol 3.18
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as described in BCP 14 (RFC 2119 and RFC 8174) when, and only when, they appear in all capitals.
+
+== Terms and definitions
+
+syntax stream:: A `semalume.cst` document: a lossless concrete syntax tree over one source, derived from its PARG parse and classification.
+
+node:: One `Node` record: id, kind, optional field and path, byte span, optional role, modifiers, and language, recovery and trivia flags, and children indices.
+
+node kind, field, path:: A structural kind (`document`, `token`, `trivia`, `recovery`, `unparsed`, `embedded`) or a grammar capture key; `field` is the grammar field that produced the node and `path` its dot-joined capture path (for example `member_value.number_integer`).
+
+== Syntax stream and lossless CST model
+
+=== Envelope
+
+A syntax stream is a `semalume.cst` document: `kind` constant `semalume.cst`, `schema_version` `1.0.0`, `text_hash` the `sha256:` digest of the source UTF-8 bytes (the SML 6 source identity), `complete` true only when the source parsed without recovery, `root` the document node index, and `nodes` the ordered node list indexed by `children`. A persisted syntax stream also carries the SML 6 source identity and provenance pins; an in-session representation may carry only `text_hash` because packages were verified at load.
+
+=== Node model
+
+`Node` attributes: `id` (integer, 1..1, content-addressed); `kind` (string, 1..1); `field`, `path` (string, 0..1); `start`, `end` (integer, 1..1, UTF-8 byte offsets, end exclusive); `role` (string, 0..1); `modifiers` (ModifierList, 0..n, sorted, unique); `language` (string, 0..1); `recovery`, `trivia` (boolean, 1..1); `children` (integer indices, 0..n, source order).
+
+`field` names the grammar field that produced the node; `path` is its dot-joined capture path; `kind` is a structural kind or a grammar capture key. The root is the document node: kind `document`, start 0, end equal to the source length, `recovery` true when `complete` is false. Children are sorted by `(start, end)`, deduplicated, and contained in the parent span. A token leaf is `trivia` when its role is the classification whitespace role, `recovery` when its modifiers include `recovered` or its role is `invalid`, `unparsed` when its role is `unparsed`, and `token` otherwise; a leaf receiving delegated inner tokens is `embedded`.
+
+=== Stable node identifiers
+
+A node `id` is a 64-bit content-addressed identifier: FNV-1a over `kind|field|path|role|text` (absent optional values empty, `text` the source slice), independent of position; for repeated material in one tree a FNV-1a hash of the little-endian occurrence count is added. Identifiers MUST be unique in a tree and deterministic; they MAY be compared across edits for unchanged material.
+
+=== Lossless reconstruction invariant
+
+Leaves are the nodes with empty `children`, in source order. The first leaf starts at 0, each leaf's `start` equals the previous leaf's `end`, and the last leaf's `end` equals the source byte length; `Cst::reconstructs` is the test. A stream that does not reconstruct the source is invalid. `Cst::leaves`, `Cst::node_at(offset)`, and `Cst::text(input, node)` are reference queries: `node_at` returns the deepest leaf containing the offset (start inclusive, end exclusive), or the last leaf ending at the offset for EOF.
+
+== Parse shape and grammar artifacts
+
+`parse_shape(entry, input)` yields the strict PARG (PN 1, PN 2) v2 shape JSON: objects carrying `value`, `offset`, and `length` are leaf slices, collected by a shape walk with dotted `path` and `capture` (the last path segment). A successful strict parse sets `complete` true.
+
+On failure, `parse_shape_recovering` returns an envelope: `ok` true with `shape`, or `ok` false with committed `captures`, an `error` record (offset, line, column, expected), and optional `partial`. The engine takes `shape` or `partial` and emits `parse-recovery` at the error offset; if recovery fails too, it emits `parse-failed` and the CST is a flat document with token leaves and recovery nodes.
+
+The fast path `parse_leaves_fast` returns `Option<Result<Vec<ShapeLeaf>, ()>>` with `ShapeLeaf {offset, length, path, capture}`: `None` means unsupported (use `parse_shape`), `Some(Err)` means parse failure (explore recovery). It runs the portable parser directly and must produce the same leaves as `parse_shape` plus the shape walk (same compatibility defaults, parslet sequence merging, sorted capture-key traversal) without materializing the JSON shape. Any disagreement is a conformance failure. The syntax stream SHALL be derived from a verified grammar and semantics package matching the SML 6 provenance pins.
+
+== Model classes and serialization
+
+The syntax stream is declared once as an LML model (RS 3010, RS 3001); mapping blocks and namespace binding follow RS 3010 and RS 3006. Implementations SHALL serialize through the framework-provided mapping and SHALL NOT hand-write JSON-to-XML conversions or bespoke `to_json` and `from_json` methods.
+
+`SyntaxStream`: `kind` (string, 1..1, `semalume.cst`); `schema_version` (string, 1..1, `1.0.0`); `text_hash` (string, 1..1); `complete` (boolean, 1..1); `root` (integer, 1..1); `nodes` (Node, 0..n, ordered); `source`, `provenance` (SML 6 `SourceRef` and `Provenance`, 0..1 each, required when persisted).
+
+`Node`: `id` (integer, 1..1); `kind` (string, 1..1); `field`, `path` (string, 0..1); `start`, `end` (integer, 1..1); `role` (string, 0..1); `modifiers` (ModifierList, 0..n); `language` (string, 0..1); `recovery`, `trivia` (boolean, 1..1); `children` (integer, 0..n).
+
+Node array order is significant: `children` values are indices into `nodes` and MUST be preserved. Canonical JSON (key-sorted members, no insignificant whitespace, UTF-8 strings, integers only) MAY be used for byte comparison; equality is model equality. JSON and XML follow the LML mappings of RS 3010 and RS 3006, and no appearance value occurs in the stream. The engine `Cst` serialization uses these names (for example `text_hash`); protocol views use protocol names (`smp/cst` returns `textHash`, `nodeCount`, `leafCount`, `reconstructs`, `nodeKinds`; SML 10).
+
+== Incremental model
+
+=== Documents, versions, and edits
+
+A `DocumentSnapshot` records `uri`, `language`, `version`, `text`, `text_hash`, `revision`, the token stream, `last_update`, and an optional CST. `version` is the caller-supplied document version (for example LSP `textDocument.version`); `revision` is the engine revision deriving the snapshot; `last_update` is `full`, `memo-hit`, `incremental`, or `full-fallback`.
+
+The engine exposes `open`, `close`, `change`, and `document` operations and restores or drops snapshots for transactional protocol operations. `TextChange` is `{start, end, text}`: byte offsets into the pre-change text (start inclusive, end exclusive) plus replacement text. Changes apply sequentially, each against the text produced by the previous change (LSP `contentChanges`). A change is valid only if `start <= end`, `end <= current byte length`, and both offsets are UTF-8 character boundaries; otherwise the engine returns `InvalidEdit` and leaves the document unchanged. An insertion has `start == end`; a deletion has empty text.
+
+=== Revisions, invalidation, and memoization
+
+The engine serves one language and entry with a revision counter starting at 1. Queries are content-addressed: the memo table is keyed by the SHA-256 text hash, and each entry is stamped with the revision that derived it and is reusable only at the current revision. `invalidate_artifacts` — the Salsa-style invalidation step, signalled when grammar, semantics, or other artifacts change — bumps the revision, clears the memo table, and drops every cached CST; snapshots keep their older revision and are stale until re-derived. `smp/invalidate` is the protocol trigger.
+
+A memo hit returns a cloned stream (and CST when cached). Memo reuse crosses documents: an edit producing text already memoized at the current revision (for example reverting an edit) is derived as `memo-hit` without tokenizing. Counters report queries, memo hits and misses, invalidations, edits applied, incremental updates, memo-reuse updates, full fallbacks, expanded windows, and window verifications.
+
+=== Diff span and windowed incremental tokenization
+
+`diff_span(old, new)` returns `(start, old_end, new_end)`: the changed span after trimming the common byte prefix and suffix, walked back to UTF-8 boundaries. It is deterministic.
+
+The windowed path is conservative: it returns a stream only when it can prove the boundary stable; otherwise the caller falls back.
+
+. Give up if either text is empty.
+. Set the window to whole lines around the change (line start of `changed_start`; line end of the changed old end).
+. While an old token crosses a window boundary, expand to line boundaries; give up after 64 expansions.
+. Give up if the window covers the whole old text, if boundaries are not UTF-8 boundaries in either text, or if the old and new windows are equal.
+. Bound check: tokenizing the old window standalone must reproduce exactly the old tokens inside it (same count, relative offsets, lengths, roles, modifiers); otherwise give up.
+. Tokenize the new window; splice prefix tokens, the re-tokenized window (shifted by the window start), and suffix tokens (shifted by the length delta); splice diagnostics the same way and refresh line and column from the new text.
+. Accept only if the spliced stream reconstructs the new text.
+
+On success `last_update` is `incremental`, the stream is memoized with CST `None` until `ensure_cst` derives it lazily, and the incremental-update counter rises. On any give-up the engine tokenizes the new text fully, records `full-fallback`, builds the CST, and increments the fallback counter. It never returns an unproven splice.
+
+=== Incremental consistency
+
+The consistency requirement: after every change, the incremental stream MUST be canonical-JSON equal to a fresh full tokenization of the final text with the same language, entry, and artifacts; otherwise the engine MUST fall back to full tokenization and report it. Reference tests: `incremental_matches_full_across_edit_script` (renames, list edits, keyword edits, newline insertion, compared with fresh full tokenization at every step, incremental updates occurring), `memo_reuses_previous_document_and_invalidation_clears_it`, and `invalid_edit_ranges_are_rejected` (an edit inside a multi-byte character and an out-of-range edit are errors).
+
+The result is deterministic: the same final text and artifacts produce the same stream regardless of edit history, since memoization is content-addressed and invalidation is revision-based; only `last_update` and statistics depend on cache state.
+
+== Diagnostics model
+
+=== Diagnostic records
+
+The diagnostic record class is shared with SML 6: `code`, `severity`, `message`, optional `offset` and `length`, derived `line` and `column`. The engine `Diagnostic` carries `code`, `severity`, `message`, optional `offset`, `line`, `column` (no `length`). Severity values for schema `1.0.0` are `error` and `warning`; consumers MUST accept unknown severity strings as warnings. LSP maps `error` to DiagnosticSeverity 1, others to 2.
+
+Codes are stable kebab-case identifiers; consumers dispatch on code and severity, not message text. Diagnostics are not exceptions: ignoring them still yields the partial stream and recovery nodes.
+
+[cols="2,1,3",options="header"]
+|===
+| Code | Severity | Condition
+| `parse-recovery` | warning | Recovery parse yielded a partial shape; offset from the parser error.
+| `parse-failed` | error | No strict or recovering parse produced a usable result.
+| `invalid-span` | warning | Parser leaf span outside the input; leaf dropped.
+| `overlapping-token` | warning | Overlapping token dropped during ordering.
+| `embedded-depth-limit` | warning | Delegation not entered; depth or cycle limit reached.
+| `embedded-language-missing` | warning | Embedded language not loaded.
+| `embedded-parse-failed` | warning | Inner parse failed; outer token stands.
+|===
+
+=== Positions, encodings, and projections
+
+A diagnostic `offset` is a UTF-8 byte offset into the decoded source; `line` and `column` are one-based values derived by the position model (column in code points, UTF-32 units). The engine stores them at tokenization time; protocol projections re-derive them in the negotiated encoding (UTF-8, UTF-16, UTF-32) through the position model's clamping rules.
+
+The LSP adapter publishes diagnostics on `textDocument/publishDiagnostics` after open, change, and save and clears them on close. Each LSP diagnostic has a zero-width range at the offset, `severity` 1 for error and 2 otherwise, `code`, `source` `semalume`, `message`, and `data` with the byte offset. Pull diagnostics (`textDocument/diagnostic`) return a full report with `resultId` equal to the text hash; `workspace/diagnostic` returns per-URI reports carrying the version. SMP returns the flat record (`code`, `severity`, `message`, `offset`, `line`, `column`) from `smp/diagnostics` and includes diagnostics in `smp/open` and `smp/change` (SML 10).
+
+=== Recovery, unparsed, and invalid-edit handling
+
+When a gap remains between accepted grammar leaves, the classifier splits it into whitespace and non-whitespace runs: whitespace takes the classification whitespace role and defaults; non-whitespace takes the `unparsed` role and defaults when the parse succeeded, and the `invalid` role with the `recovered` modifier (sorted) when the parse failed. A recovery parse emits `parse-recovery` with the parser error offset; total failure emits `parse-failed` and recovery nodes throughout. Diagnostics never alter the token stream.
+
+An invalid edit (`TextChange` out of range, inverted, or splitting a character) is rejected with `InvalidEdit` and the document state is unchanged; this is an error, not a diagnostic. Protocol adapters converting positions to byte offsets apply the same UTF-8 boundary rules.
+
+== Relationship to the semantic stream and protocols
+
+The syntax stream's leaves correspond to semantic token spans and carry the same roles, modifiers, and language; its hierarchy adds node kinds, fields, paths, trivia, recovery markers, and stable node ids the flat semantic stream lacks. The semantic stream (SML 6) remains the classification projection; LSP semantic-token responses, `smp/tokens`, and presentation expressions (SML 8) derive from it, not from the CST. `smp/cst` queries expose the syntax stream (`info`, `nodeAt`, `leaves`, `nodes`); both models are presentation-neutral.
+
+== Conformance
+
+A conformance claim SHALL name the claimed classes, the SML edition, schema versions, engine versions, and the package checksums used as evidence. An implementation MAY claim any subset of the classes below; it SHALL satisfy every requirement of each claimed class, and an unclaimed class SHALL be reported as unsupported.
+
+=== Syntax stream producer conformance
+
+A conforming producer SHALL derive the syntax stream from the verified parse and classification; SHALL satisfy the lossless reconstruction invariant and every node invariant; SHALL produce children in `(start, end)` source order with valid indices and parent containment; SHALL assign unique deterministic content-addressed node identifiers; SHALL set `complete` and `recovery` consistently; SHALL keep appearance out; and SHALL produce identical leaf sets from the fast and shape parse paths.
+
+=== Incremental engine conformance
+
+A conforming incremental engine SHALL validate every `TextChange` on UTF-8 boundaries and reject an invalid edit without changing document state; SHALL invalidate memoized queries and cached trees on artifact invalidation and bump the revision; SHALL reuse memo entries only at the current revision and across documents by text hash; SHALL return an incremental stream only when it is canonical-JSON equal to full tokenization of the final text; SHALL fall back to full tokenization and report `full-fallback` otherwise; SHALL expose the last-update mode and counters; and SHALL be deterministic for the same final text and artifacts.
+
+=== Diagnostics conformance
+
+A conforming diagnostics producer SHALL attach diagnostics to streams as a separate collection that does not alter the stream; SHALL use stable codes and the defined severities; SHALL keep offsets within the source and treat line and column as derived values; SHALL project to LSP and SMP through the shared position model; and SHALL reject invalid edits as errors rather than diagnostics.
+
+=== Serialization binding conformance
+
+A conforming binding SHALL declare `SyntaxStream` and `Node` as one LML model per RS 3010 and RS 3001; SHALL use the framework-provided JSON and XML mappings and RS 3006 namespaces; SHALL preserve node array order and `children` indices; SHALL support round-trip equality of the model; and SHALL NOT hand-write conversion logic.
+
+== Test scenarios
+
+The scenarios are minimum evidence; each corresponds to the engine test named in parentheses.
+
+[cols="1,3,3",options="header"]
+|===
+| ID | Scenario | Expected
+| T-01 | CST over valid JSON (`cst_is_lossless_and_structured`) | Reconstructs; root spans source; roles, trivia, unique ids
+| T-02 | Malformed input (`cst_on_malformed_input_marks_recovery`) | Reconstructs; a recovery node
+| T-03 | Edit script vs full tokenization (`incremental_matches_full_across_edit_script`) | Streams equal every step; incremental updates occur
+| T-04 | Revert and invalidate (`memo_reuses_previous_document_and_invalidation_clears_it`) | `memo-hit`; memo and CST cleared; revision advances
+| T-05 | Semantic tokens full, range, delta, encodings | 5-integer multiples; delta applies
+| T-06 | Invalid edits (`invalid_edit_ranges_are_rejected`) | `InvalidEdit`; document unchanged
+| T-07 | CRLF, astral, empty, EOF boundary sources | Reconstructs; positions follow the model; no split code point
+| T-08 | Embedded tokens and depth limit | Absolute offsets; language; depth-limit diagnostic
+| T-09 | Invalid artifact pairing | Load rejected before parsing
+|===
+
+== Examples
+
+The example is illustrative. For `{"a": 1}` (8 bytes, `text_hash` `sha256:f9d86028c6e0d64e225186f96acb69338b2c59764df79162107f5c4bb34d1310`) the engine produces eight nodes: document, `lbrace`, `key_string`, `colon`, `trivia`, `member_value` with child `number_integer`, and `rbrace`.
+
+[source,json]
+----
+{
+  "kind": "semalume.cst",
+  "schema_version": "1.0.0",
+  "text_hash": "sha256:f9d86028c6e0d64e225186f96acb69338b2c59764df79162107f5c4bb34d1310",
+  "complete": true,
+  "root": 0,
+  "nodes": [
+    { "id": 11644734502886530754, "kind": "document", "start": 0, "end": 8,
+      "recovery": false, "trivia": false, "children": [3, 2, 1, 7, 5, 6] },
+    { "id": 825660084413332690, "kind": "colon", "field": "colon", "path": "colon",
+      "start": 4, "end": 5, "role": "punctuation", "recovery": false, "trivia": false, "children": [] },
+    { "id": 11433690432116338571, "kind": "key_string", "field": "key_string", "path": "key_string",
+      "start": 1, "end": 4, "role": "entity.name.label", "recovery": false, "trivia": false, "children": [] },
+    { "id": 3429075238314811245, "kind": "lbrace", "field": "lbrace", "path": "lbrace",
+      "start": 0, "end": 1, "role": "punctuation", "recovery": false, "trivia": false, "children": [] },
+    { "id": 16582663666039194013, "kind": "number_integer", "field": "number_integer",
+      "path": "member_value.number_integer", "start": 6, "end": 7, "role": "number.integer",
+      "recovery": false, "trivia": false, "children": [] },
+    { "id": 16899584926041487084, "kind": "member_value", "field": "member_value", "path": "member_value",
+      "start": 6, "end": 7, "recovery": false, "trivia": false, "children": [4] },
+    { "id": 9205633145626483221, "kind": "rbrace", "field": "rbrace", "path": "rbrace",
+      "start": 7, "end": 8, "role": "punctuation", "recovery": false, "trivia": false, "children": [] },
+    { "id": 13505093564936329043, "kind": "trivia", "start": 5, "end": 6, "role": "whitespace",
+      "recovery": false, "trivia": true, "children": [] }
+  ]
+}
+----
+
+Diagnostic example: for `{"a": ` (6 bytes), the stream has an `invalid` token at offset 0 (length 5, modifier `recovered`), a `whitespace` token at offset 5 (length 1), and a `parse-recovery` diagnostic at offset 6 (severity `warning`, line 1, column 7); the CST reconstructs the source and contains recovery nodes. An incremental run reports per step the mode (`incremental`, `memo-hit`, `full-fallback`), whether the stream reconstructs and matches full tokenization, token and diagnostic counts, and semantic-token edit counts; the receipt carries the revision, memo size, and statistics.

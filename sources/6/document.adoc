@@ -1,0 +1,307 @@
+= SML 6: The Semalume semantic stream model and serialization
+:docnumber: 6
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: The Semalume semantic stream model and serialization
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the Semalume model-driven syntax highlighting platform. It specifies the derived, presentation-neutral semantic stream model (`semalume.semantic-stream`): identity, source reference, provenance pins, tokens, diagnostics, LML model classes, invariants, serialization, and conformance vectors. It cites and does not restate the Parsanol specifications for PARG grammars and artifacts (PN 1, PN 2) and the LutaML specifications for model declarations and JSON/XML mappings (RS 3001, RS 3006, RS 3010).
+
+== Introduction
+
+Semalume separates grammar recognition, semantic classification, theme resolution, formatting, and presentation (SML 1). The semantic stream is the classification record: an ordered sequence of semantic tokens covering one source document, each with a vocabulary role and modifier set, optionally qualified by an embedded language. It carries no appearance data.
+
+The stream is derived, never authored: the deterministic output of evaluating a verified semantics package (SML 2) over the parse tree of a verified PARG grammar (PN 1, PN 2). This document defines the normative model `semalume.semantic-stream`, distinct from the engine `TokenStream` JSON, the LSP semantic-token projection, and Semalume Model Protocol views (SML 10), none of which alone carries source identity or provenance pins. It is an LML model (RS 3001, RS 3010, RS 3006, RS 3005); SML 6 defines Semalume-specific semantics only.
+
+== Scope
+
+This document specifies the `semalume.semantic-stream` model and its LML classes (`SemanticStream`, `SourceRef`, `Provenance`, `Token`, `Diagnostic`, modifier list): source identity, language and entry, provenance pins, tokens, diagnostics, invariants, serialization, validation and round-trip requirements, the relationship to engine and protocol representations, and conformance vectors. It does not specify the PARG language or artifact format (PN 1, PN 2), the semantics language (SML 2), vocabulary entries (SML 5), LML declaration and mapping syntax (RS 3001, RS 3006, RS 3010), the syntax stream (SML 7), presentation (SML 8), protocols (SML 10), embedded languages (SML 11), or the conformance harness (SML 13).
+
+== Normative references
+
+Parsanol specifications::
+
+* PN 1 — PARG — The Parsanol grammar language; PN 2 — The PARG artifact format
+
+LutaML specifications::
+
+* RS 3001 — LutaML Language; RS 3005 — Model Collection; RS 3006 — XML Namespaces; RS 3010 — LML declarations
+
+Semalume specifications::
+
+* SML 1 — Semalume architecture, terminology, and model layers; SML 2 — the semantics language and `semalume.semantics` package; SML 5 — vocabulary, roles, and modifiers; SML 7 — syntax stream, lossless CST, incremental model, and diagnostics; SML 8 — presentation model and media projections; SML 10 — protocols (LSP 3.18/3.19 and SMP); SML 11 — embedded languages and multilingual streams; SML 13 — conformance, corpora, runtime parity, and benchmarking
+
+Other references::
+
+* RFC 2119 and RFC 8174 — Key words for use in RFCs to Indicate Requirement Levels; Unicode Standard — UTF-8, UTF-16, and UTF-32; W3C XML 1.0 (Fifth Edition) and Namespaces in XML 1.0 (Third Edition)
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as described in BCP 14 (RFC 2119 and RFC 8174) when, and only when, they appear in all capitals.
+
+== Terms and definitions
+
+semantic stream:: A `semalume.semantic-stream` document: ordered semantic tokens for one source with source identity, provenance pins, and diagnostics.
+
+role and modifier:: Vocabulary semantic category name (for example `keyword.control`) and orthogonal qualification name (for example `declaration`, `readonly`, `recovered`).
+
+modifier list:: The token's set of vocabulary modifier names, sorted by code point, no duplicates.
+
+vocabulary:: The versioned roles, role parents, modifiers, and LSP mappings of SML 5, named by `vocabulary_version`.
+
+source identity:: The `SourceRef`: UTF-8 encoding, byte length, and SHA-256 digest of the source bytes.
+
+stale stream:: A stream whose source hash or pins no longer match the inputs; a consumer MUST reject it.
+
+presentation neutrality:: The stream carries no colour, font, class, CSS, HTML, theme, or appearance value.
+
+== The semantic stream model
+
+=== Model identity and versioning
+
+The stream is a `SemanticStream`: `kind` is the constant `semalume.semantic-stream`; `schema_version` is `1.0.0` in this edition. A consumer MUST reject any other `kind` or unsupported version and MUST NOT interpret unknown schemas. The optional `id` is a `sha256:` digest of the canonical serialization with `id` excluded; equal model values MUST have equal `id`; it enables caching and is not a signature.
+
+=== Source identity
+
+`SourceRef` identity attributes are normative. `encoding` MUST be `utf-8`; other values MUST be rejected. `byte_length` is the exact decoded UTF-8 byte length and MUST equal the supplied source length and the last token's end offset. `sha256` is the source SHA-256 as `sha256:` plus 64 lowercase hexadecimal digits; a stream whose digest does not match the source is invalid for that document and MUST NOT be applied to it. The digest equals the engine document text hash (`text_hash`) and memo key (SML 7). Optional `uri` and `media_type` hints MUST NOT be used as identity.
+
+=== Language, entry, and vocabulary
+
+The stream carries `language`, the identifier of the evaluated semantics package, and `entry`, the grammar entry parsed. `language` MUST match the semantics pin and `entry` MUST be an entry of the paired grammar. Role and modifier names are interpreted only under the pinned `vocabulary_version`; no vocabulary definitions are embedded (SML 5).
+
+=== Provenance pins
+
+`Provenance` carries required pins: `grammar_checksum` (compiled grammar package, PN 2), `grammar_source_hash` (the `.parg` source hash it records), `semantics_checksum` (compiled `semalume.semantics` package, SML 2), `semantics_source_hash` (the `.smls` source hash it records), `vocabulary_version`, `engine_name`, and `engine_version`; an optional `embedded` collection carries embedded-language pins (SML 11). Checksums and source hashes are `sha256:` digests in package form, and each MUST equal the corresponding loaded package or vocabulary field. An engine version change alone does not invalidate a stream; a change of schema version, grammar, semantics, vocabulary version, language, entry, or source bytes does.
+
+=== Tokens and diagnostics
+
+`tokens` and `diagnostics` are ordered `0..n` collections. An empty source yields an empty token sequence; a valid stream may have no diagnostics. A token carries no source text: the text of a span is the source slice from `offset` to `offset + length`. A diagnostic carries a message, not a source excerpt.
+
+== Model classes and attributes
+
+The model is declared once as an LML model (RS 3010, RS 3001); mapping blocks and namespace binding follow RS 3010 and RS 3006. Implementations SHALL serialize through the framework-provided mapping and SHALL NOT hand-write JSON-to-XML conversions or bespoke `to_json` and `from_json` methods.
+
+`SemanticStream`: `kind` (string, 1..1, constant); `schema_version` (string, 1..1, `1.0.0`); `id` (string, 0..1); `source` (SourceRef, 1..1); `language` (string, 1..1); `entry` (string, 1..1); `provenance` (Provenance, 1..1); `tokens` (Token, 0..n, ordered); `diagnostics` (Diagnostic, 0..n, ordered).
+
+`SourceRef`: `encoding` (string, 1..1); `byte_length` (integer, 1..1); `sha256` (string, 1..1); `uri`, `media_type` (string, 0..1, non-identity hints).
+
+`Provenance`: `grammar_checksum`, `grammar_source_hash`, `semantics_checksum`, `semantics_source_hash`, `vocabulary_version`, `engine_name`, `engine_version` (string, 1..1); `embedded` (Provenance, 0..n).
+
+`Token`: `offset` (integer, 1..1, UTF-8 byte); `length` (integer, 1..1, positive); `role` (string, 1..1); `modifiers` (ModifierList, 1..1, sorted, unique, may be empty); `language` (string, 0..1); `line`, `column` (integer, 0..1, derived, one-based).
+
+`Diagnostic`: `code` (string, 1..1); `severity` (string, 1..1, `error` or `warning`); `message` (string, 1..1); `offset`, `length` (integer, 0..1); `line`, `column` (integer, 0..1, derived, one-based).
+
+The modifier list is a model collection (RS 3005): sorted ascending by code point, no duplicates; an empty list is a valid required value serialized as an empty collection, not omission. It maps to a JSON array and the XML collection element.
+
+Mapping blocks are declared on the model, not written as conversion code; this sketch is illustrative.
+
+[source,text]
+----
+# Illustrative sketch; not a literal LML declaration.
+model semantic-stream
+  source: SourceRef        provenance: Provenance
+  tokens: Token[]          mapping json: root semantic_stream
+  mapping xml: element semanticStream
+               namespace https://semalume.org/ns/semantic-stream/1.0
+----
+
+The namespace URI is a suggested convention; RS 3006 governs namespace binding and RS 3010 wire-name remapping. This document does not enumerate element-by-element conversions.
+
+== Serialization
+
+=== Media types
+
+The suggested media types are `application/semalume.semantic-stream+json` and `application/semalume.semantic-stream+xml`, using the structured syntax suffixes. A transport SHOULD use these when no other registration exists. The JSON representation is UTF-8 JSON; the XML representation is UTF-8 XML 1.0. Media-type parameters MUST NOT change model meaning; these names are suggestions and do not claim a registration.
+
+=== JSON and XML representations
+
+JSON follows the LML JSON mapping: one object per class, required attributes present, optional attributes omitted when absent (not null), integer offsets and lengths. XML follows the LML XML mapping and the RS 3006 namespace conventions. A consumer MUST reject a document violating cardinality, type, or enumeration constraints rather than coercing values. Both representations SHALL denote the same model value; equivalence is the LML equivalence of RS 3010 and RS 3006, not a separate conversion table. A producer SHALL ensure serialized XML contains only characters permitted by W3C XML 1.0; the LML XML mapping and XML 1.0 govern `xml:space` handling and control-character constraints, and a message not representable in XML is a serialization error and MUST NOT be silently truncated.
+
+=== Canonical form and identity digest
+
+Model equality is order-aware for sequences and order-insensitive for object members. For byte comparison and the `id` digest, canonical JSON is used: recursively key-sorted members, no insignificant whitespace, UTF-8 strings, integer numbers. When `id` is present it is `sha256:` followed by the SHA-256 digest of the canonical JSON with `id` excluded; a validator that verifies it recomputes and rejects a mismatch.
+
+== Model invariants
+
+A validator MUST check these invariants and reject violations.
+
+SI-1 (Total coverage):: Tokens start at 0, are contiguous, end at `byte_length`, and never overlap; lengths sum to `byte_length`; an empty stream has zero length.
+
+SI-2 (Reconstruction):: Token slices in order concatenate to the bytes of `source.sha256`; `TokenStream::reconstructs` is the reference test.
+
+SI-3 (Ordering and positive lengths):: Offsets strictly increase, lengths are positive, zero-length tokens are forbidden, and the sequence is the classification result (not normalized).
+
+SI-4 (UTF-8 boundaries):: Offsets and ends are UTF-8 character boundaries of the decoded source (not an XML-escaped or re-encoded form); no code point is split.
+
+SI-5 (Vocabulary conformance):: Roles and modifiers are defined by the pinned vocabulary; no default substitution during validation.
+
+SI-6 (Modifier canonical form):: The modifier list is sorted by code point and unique; order is insignificant; duplicates are invalid.
+
+SI-7 (Derived positions):: Present `line` or `column` MUST equal the position derived from the offset under the position model; the offset is authoritative.
+
+SI-8 (Embedded qualification):: `language` appears only on embedded-language tokens, names that language, and keeps absolute offsets; the stream is flat (SML 11).
+
+SI-9 (No presentation data):: No appearance value: no colour, font, class, CSS, HTML, theme, profile, or medium identifier; roles and modifiers are vocabulary names.
+
+SI-10 (Derived, not authored):: Valid only as deterministic classification output for the pinned inputs; a hand-edited stream is invalid.
+
+SI-11 (Invalidation):: Valid only while source bytes, language, entry, checksums, source hashes, vocabulary version, and schema version match; changed inputs make it stale and it MUST be rejected.
+
+SI-12 (Determinism):: Identical inputs MUST produce the same token sequence and diagnostics in a deterministic order.
+
+=== Position model
+
+Lines start at byte zero and after each LF (U+000A); the CR of a CRLF pair belongs to the preceding line. Columns count Unicode code points from the line start, plus one. Protocol projections use the negotiated encoding (UTF-8 bytes, UTF-16 code units, UTF-32 scalar values) and clamp an offset inside a character to its start, a position past a line end to the line end, and an out-of-range line to the source end.
+
+== Relationship to engine and protocol representations
+
+=== Engine token stream JSON
+
+The engine `TokenStream` JSON has top-level `language`, `entry`, `tokens`, `diagnostics`; tokens carry `offset`, `length`, `line`, `column`, `role`, `modifiers`, optional `language`; diagnostics carry `code`, `severity`, `message`, optional `offset`, `line`, `column`. `canonical_json` sorts keys with shared escaping; `semalume-rs tokenize` prints it; replay compares token streams byte for byte. It is a classification projection, not the normative document: no `kind`, `schema_version`, `id`, source identity, or provenance, and diagnostics have no `length`. Fields share meaning and units: byte offsets, vocabulary names, one-based derived positions (UTF-32 code-point columns). A producer SHALL carry them unchanged, add source identity and provenance, and serialize through LML.
+
+=== LSP semantic-token projection
+
+LSP semantic tokens are a transport projection, not the canonical model. A fixed legend lists 16 token types and 11 token modifiers; roles map to a legend index and modifiers to a bit mask. A multi-line token splits into line-local segments (trailing LF and CR excluded); each segment emits five integers: delta line, delta start character, length in negotiated units, token-type index, modifier mask. Full, range, and delta requests exist; the result id combines a source-hash prefix with the encoding name; delta is a minimal splice of the relative-encoded array.
+
+The projection is lossy: roles and modifiers collapse to indices and a mask, language is dropped, and columns depend on the negotiated encoding. A consumer MUST NOT treat an LSP response as a serialization of the semantic stream or reconstruct the stream from it. Responses SHALL be derived from the same semantic stream and SHALL NOT alter, reorder, coalesce, or invent tokens; full, range, and delta MUST agree with the canonical stream.
+
+=== Position encodings
+
+Model offsets are UTF-8 byte offsets; line and column values use UTF-32 code points (an astral character is four UTF-8 bytes, two UTF-16 units, and one UTF-32 unit; CRLF is two code points). Projections convert through the shared position model, handling astral characters, combining marks, CRLF, and end-of-input.
+
+=== Syntax stream and presentation model
+
+The syntax stream (SML 7) is the lossless CST over the same source and parse; its leaves match semantic token spans, roles, and modifiers, and it adds node kinds, fields, paths, trivia, recovery markers, and stable ids. The presentation model (SML 8) resolves roles and modifiers to styles without changing tokens; it MUST NOT write appearance back into the stream. Protocol views (`smp/tokens`, `smp/semanticTokens`, `smp/diagnostics`; `textDocument/semanticTokens` requests) follow SML 10.
+
+== Validation and round-trip requirements
+
+A validator SHALL fail closed on the first failure with a typed diagnostic naming the failing attribute or invariant. It SHALL check: envelope (kind, schema version, required attributes, cardinality, unknown attributes); source identity (encoding, byte length, digest); provenance pins against loaded packages and vocabulary; invariants SI-1 through SI-7; diagnostics (severity, message, offset and length in range); the `id` digest when verified; and presentation purity (SI-9). It MUST NOT repair a stream, coerce or drop values, reorder modifiers, or accept a stale hash; a rejected stream is a validation failure, not a stream with diagnostics.
+
+Round-trip: JSON, XML, and JSON-then-XML-then-JSON yield equal model values. Equality is model equality: sequences in order, modifier lists in canonical order, object member order irrelevant, absent optional attributes distinct from present values. Canonical JSON MAY be used for byte comparison and the `id` digest; conformance comparisons MUST ignore formatting whitespace.
+
+A persisted stream MUST carry its source hash and provenance pins. A document integration (SML 12) SHALL validate them against document text and loaded packages and SHALL reject a stale stream; a consumer that cannot verify pins SHALL treat the stream as unverified. Embedded tokens are valid only when the producer delegated those spans per SML 11; a validator SHOULD check that the embedded language is known and pinned. Embedded diagnostics keep absolute offsets; recovery spans are ordinary tokens obeying the same invariants.
+
+== Conformance
+
+A conformance claim SHALL name the claimed classes, the SML edition, the schema versions supported, engine versions, and the package checksums used as evidence. An implementation MAY claim any subset of the classes below; it SHALL satisfy every requirement of each claimed class, and an unclaimed class SHALL be reported as unsupported.
+
+=== Semantic stream producer conformance
+
+A conforming producer SHALL derive the stream from the source, language, entry, verified packages, and vocabulary; SHALL satisfy SI-1 through SI-12; SHALL populate source identity and all pins exactly; SHALL emit total-coverage, byte-exact tokens using only pinned-vocabulary roles and modifiers (sorted, unique); SHALL keep presentation out; SHALL emit invalid input deterministically with recovery tokens and diagnostics; and SHALL produce the same canonical serialization for the same inputs on every conforming runtime.
+
+=== Validator and consumer conformance
+
+A conforming validator or consumer SHALL run the validation checks of this document before using a stream as classification evidence; SHALL reject unknown kind, unsupported schema version, wrong source identity, mismatched pins, violated invariants, non-conforming names, or appearance data; SHALL verify the `id` digest when it relies on it; SHALL NOT partially apply or repair a rejected stream or use a stale stream against changed inputs; and SHALL NOT confuse stream-validation failures with classification diagnostics.
+
+=== Serialization binding conformance
+
+A conforming binding SHALL declare `SemanticStream`, `SourceRef`, `Provenance`, `Token`, `Diagnostic`, and the modifier list as one LML model per RS 3010 and RS 3001; SHALL use the framework-provided JSON and XML mappings and RS 3006 namespaces, not hand-written conversion logic; SHALL support both serializations with the same model value and the round-trip equivalence of this document; and SHALL identify the suggested media types without parameter-dependent meaning.
+
+=== Transport projection conformance
+
+A conforming transport projection (LSP semantic tokens, SMP views) SHALL derive every response from the same semantic stream; SHALL convert positions through the shared UTF-8/UTF-16/UTF-32 position model keyed by the negotiated encoding; and SHALL NOT alter, reorder, or coalesce the token sequence, invent roles, or present itself as a serialization of the semantic stream.
+
+== Conformance test vectors
+
+These vectors are minimum evidence for a producer, validator, or serialization binding; tags follow the corpus vocabulary.
+
+[cols="1,1,3,3",options="header"]
+|===
+| ID | Tag | Case | Expect
+| V-01 | valid | Empty source | valid
+| V-02 | valid | Simple JSON tokens | valid
+| V-03 | invalid | Coverage gap | invalid
+| V-04 | invalid | Overlap | invalid
+| V-05 | invalid | Zero length | invalid
+| V-06 | invalid | Modifier order | invalid
+| V-07 | invalid | Duplicate modifier | invalid
+| V-08 | invalid | Unknown role | invalid
+| V-09 | invalid | Unknown modifier | invalid
+| V-10 | crlf | CRLF lines | valid
+| V-11 | utf8 | Astral character | valid
+| V-12 | utf8 | Split code point | invalid
+| V-13 | embedded | Embedded language | valid
+| V-14 | embedded | Region-relative offset | invalid
+| V-15 | recovery | Diagnostic in range | valid
+| V-16 | invalid | Diagnostic past end | invalid
+| V-17 | invalid | Stale source hash | invalid
+| V-18 | invalid | Provenance mismatch | invalid
+| V-19 | invalid | Non-UTF-8 encoding | invalid
+| V-20 | invalid | Unsupported schema | invalid
+| V-21 | invalid | Appearance field | invalid
+| V-22 | valid | JSON/XML round trip | equal
+| V-23 | invalid | Position mismatch | invalid
+| V-24 | edge | Trailing LF at EOF | valid
+|===
+
+== Examples
+
+The examples are illustrative and abridged; JSON and XML shapes follow the LML mappings of RS 3010 and RS 3006.
+
+For the source `{"a": 1}` (8 bytes, classified as JSON, entry `main`, source digest `f9d86028c6e0d64e225186f96acb69338b2c59764df79162107f5c4bb34d1310` with the `sha256:` prefix), the classifier emits six tokens with no diagnostics:
+
+[source,json]
+----
+{
+  "kind": "semalume.semantic-stream",
+  "schema_version": "1.0.0",
+  "id": "sha256:...",
+  "source": {
+    "encoding": "utf-8",
+    "byte_length": 8,
+    "sha256": "sha256:f9d86028c6e0d64e225186f96acb69338b2c59764df79162107f5c4bb34d1310"
+  },
+  "language": "json",
+  "entry": "main",
+  "provenance": {
+    "grammar_checksum": "sha256:0414a6270588bac192ffa0ed482861e991e1402a54ae12eb861ac0f7003d1582",
+    "grammar_source_hash": "sha256:174a1fdfd92bbca1e6b14b82e48758c9722fc39c85937330c0b9e6c122bbf774",
+    "semantics_checksum": "sha256:3d5f634a2a05464ec388b74d0e2ec2de272aed3d7ac2a4fe12415af9e74028a9",
+    "semantics_source_hash": "sha256:74e78e753b0af137402c74c43004c4d620dd7f6638a69f1203f1ad7b5e3e7181",
+    "vocabulary_version": "1.0.0",
+    "engine_name": "semalume-rs",
+    "engine_version": "0.1.0"
+  },
+  "tokens": [
+    { "offset": 0, "length": 1, "role": "punctuation", "modifiers": [], "line": 1, "column": 1 },
+    { "offset": 1, "length": 3, "role": "entity.name.label", "modifiers": [] },
+    { "offset": 4, "length": 1, "role": "punctuation", "modifiers": [] },
+    { "offset": 5, "length": 1, "role": "whitespace", "modifiers": [] },
+    { "offset": 6, "length": 1, "role": "number.integer", "modifiers": [] },
+    { "offset": 7, "length": 1, "role": "punctuation", "modifiers": [] }
+  ],
+  "diagnostics": []
+}
+----
+
+The XML representation follows the LML XML mapping (namespace and element names illustrative per RS 3006):
+
+[source,xml]
+----
+<semanticStream xmlns="https://semalume.org/ns/semantic-stream/1.0"
+                schema_version="1.0.0">
+  <source encoding="utf-8" byte_length="8"
+          sha256="sha256:f9d86028c6e0d64e225186f96acb69338b2c59764df79162107f5c4bb34d1310"/>
+  <language>json</language>
+  <entry>main</entry>
+  <provenance>
+    <grammar_checksum>sha256:0414a6270588bac192ffa0ed482861e991e1402a54ae12eb861ac0f7003d1582</grammar_checksum>
+    <vocabulary_version>1.0.0</vocabulary_version>
+    <engine_name>semalume-rs</engine_name>
+    <engine_version>0.1.0</engine_version>
+  </provenance>
+  <tokens>
+    <token offset="0" length="1" role="punctuation"><modifiers/></token>
+    <token offset="1" length="3" role="entity.name.label"><modifiers/></token>
+    <!-- remaining tokens in source order -->
+  </tokens>
+  <diagnostics/>
+</semanticStream>
+----
+
+For the malformed source `{"a": ` (6 bytes), the classifier emits `invalid` at offset 0, length 5, modifier `recovered`, and `whitespace` at offset 5, length 1, plus a `parse-recovery` diagnostic at offset 6 (severity `warning`, line 1, column 7). The diagnostic is a separate record and does not alter the token sequence.

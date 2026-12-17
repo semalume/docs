@@ -1,0 +1,302 @@
+= SML 3: The Semalume theme language (.slt) and semalume.theme package
+:docnumber: 3
+:edition: 1
+:revdate: 2026-12-17
+:copyright-year: 2026
+:language: en
+:title: The Semalume theme language (.slt) and semalume.theme package
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Semalume specifications series that defines the Semalume model-driven syntax highlighting platform. SML 3 specifies the `.slt` theme source language and the compiled `semalume.theme` package.
+
+== Introduction
+
+Semalume separates presentation from recognition and classification. Grammars (Parsanol PN 1, PN 2) and classification sources (SML 2) determine token boundaries, roles, and modifiers; a theme determines only how roles look. A theme never changes classification, and a grammar change never requires a theme rewrite (SML 1).
+
+A theme is a `.slt` source compiled by ModelDSL and a checksummed JSON package of kind `semalume.theme`, schema version `1.0.0`. The registry has 25 base themes from Rouge 5.1.0 (13 theme classes and light/dark variants) and two derived flavors, `example-flavor` and `bold-flavor`, extending `github`. One resolved style expression — foreground, background, highlight, weight, style, decorations, font family, and named-style composition — is shared by HTML plus CSS, ANSI, LaTeX, PDF, DOCX, and editor semantic tokens (SML 8).
+
+== Scope
+
+This document specifies `.slt` syntax; the text style property set and named-style composition; resolution precedence; derived themes declared with `extends`; the compiled package envelope, fields, canonical form, and checksum; the HTML class and CSS contract; the provenance format; and conformance. It excludes grammar and semantics packages (PN 1, PN 2, SML 2), the vocabulary (SML 5), presentation backends (SML 8), build layout (SML 9), and Metanorma flavors (SML 12).
+
+== Normative references
+
+Parsanol::
+
+* PN 1 — PARG — The Parsanol grammar language
+* PN 2 — The PARG artifact format
+
+LutaML::
+
+* RS 3001 — LutaML Language
+* RS 3006 — XML Namespaces
+* RS 3010 — LML declarations
+
+Semalume::
+
+* SML 1 — architecture, terminology, model layers
+* SML 2 — semantics language and `semalume.semantics` package
+* SML 5 — vocabulary, roles, and modifiers
+* SML 8 — presentation model and media projections
+* SML 9 — packages, manifests, build layout, data distribution
+* SML 12 — Metanorma integration profile
+* SML 14 — provenance, licensing, release policy
+
+Serialization mechanics are those of LutaML RS 3001, RS 3010, and RS 3006; this document defines only theme constraints. Grammar and semantics packages are those of PN 1 and PN 2 and are not restated.
+
+== Terms and definitions
+
+theme source:: A `.slt` file whose root is `semalume_theme "<id>" {`.
+base theme:: A theme source without `extends`, declaring palette, base style, media, and provenance.
+derived theme:: A theme source with `extends "<base-id>"` overriding its base's named styles, selectors, aliases, or fallback.
+compiled theme package:: A compiled JSON object of kind `semalume.theme`, schema version `1.0.0`.
+selector:: A rule binding a role and optional modifiers to a style expression.
+role:: A dot-separated semantic classification such as `string.quoted.double` (SML 5).
+modifier:: A vocabulary-defined role qualification such as `declaration`.
+style expression:: A partial property map, optionally composing named styles via `named`.
+named style:: A reusable style expression declared with `named_style`, referenced via `named`.
+alias:: A one-hop role mapping applied before the role chain.
+fallback style:: The style applied before selectors and as last resort.
+palette entry:: A named color in a base theme's `palette`; not substituted into styles.
+appearance profile:: A runtime-only JSON object of kind `semalume.appearance`; no `.slt` syntax exists.
+
+== The theme source language
+
+=== Lexical structure and statements
+
+ModelDSL syntax is line-oriented; each line carries at most one statement. A block opens when `{` is the last token on a line; `}` MUST be alone on its line, and an inline closing brace is an error. Blank lines are ignored; `#` outside a string starts a comment to end of line.
+
+Strings are double-quoted with escapes `\"`, `\\`, `\n`, `\t`, `\r`, and `\uXXXX`; any other escape, unterminated string, or dangling escape is an error. An unquoted word becomes boolean `true`/`false`, an integer matching `-?[0-9]+`, or a string. Arguments are strings or words; braces are never arguments, and authors SHOULD quote every string so `true` or `123` is not coerced.
+
+Exactly one root block is permitted; an outside statement, second root, empty document, or unclosed block is a line-numbered error. When a vocabulary is supplied (`semalume compile --vocabulary`, `semalume build`), roles named by `selector` or `fallback` and names in `modifiers` MUST exist in it; without a vocabulary these checks are skipped.
+
+=== Root, identity, and extension statements
+
+The root is `semalume_theme "<id>" {`, taking exactly one quoted string. Identity statements each take one quoted string and no block: `name` (display name, defaults to id), `version` (default `1.0.0`), `vocabulary_version` (default `1.0.0`), `variant_of` (optional metadata, no resolution effect), and `extends "<base-id>"` (declares a derived theme). A repeated statement takes its last occurrence. A base theme requires `palette`, `media`, and `provenance`; derived themes inherit those sections.
+
+=== Palette and base
+
+A base theme's `palette` block contains `entry "<name>" "<value>"` statements (exactly two quoted strings each), preserving source order. Schema-valid values are lowercase six- or eight-digit hex colors (`#rrggbb` or `#rrggbbaa`); entries are declarative and never substituted into styles. The `base` block is a style block carrying page-level `foreground` and `background` in schema-valid packages; the compiler emits `base: {}` when absent or empty.
+
+=== Selectors, modifiers, and source tokens
+
+A selector is `selector "<role>" { ... }`, with the role validated against a supplied vocabulary. Its block holds optional `modifiers` (zero or more quoted strings in source order), optional `source_token` (one quoted string naming the upstream token), and style properties. `source_token` is provenance metadata; any other child statement is an unknown style property and errors. A theme may declare several selectors for one role with different modifier sets. A selector matches a concrete role and modifier set only when its modifier set is a subset of the concrete modifiers; an empty set is the general case.
+
+=== Style expressions and named styles
+
+A style block accepts one statement per property. Boolean properties accept only unquoted `true` or `false`; string properties accept only quoted strings. Within a block, the last occurrence of a property or of `named` wins.
+
+[cols="1,4",options="header"]
+|===
+| Property | Values
+| `foreground` | color
+| `background` | color or `transparent`
+| `highlight` | color used as a second background
+| `font_family` | string such as `monospace`
+| `font_style` | `normal`, `italic`, `oblique`
+| `font_weight` | `normal`, `bold`, `bolder`, `lighter`, `100`–`900`
+| `font_width` | nine CSS font-stretch keywords
+| `bold`, `italic`, `underline`, `overline`, `strikethrough`, `superscript`, `subscript` | boolean
+| `named` | one or more quoted names, composed before inline properties
+|===
+
+`named_style "<name>" { ... }` declares a reusable expression; a later declaration of the same name wins. Named styles may use `named`. Expansion is recursive: referenced definitions are expanded and layered in list order (later wins), then inline properties are layered last (inline wins). Unknown references are skipped. After expansion, `named` is not applied; only concrete properties remain.
+
+=== Aliases and fallback
+
+`alias "<from>" "<to>"` takes two quoted strings and no block; the last mapping for a source role wins. Aliases are recorded and applied by the runtime before the role chain is built; they do not rewrite selectors at compile time. `fallback "<role>" { ... }` names a role and supplies a style block; when absent the compiler emits `{"role":"text","style":{}}`. Fallback is expanded with named styles and applied first; its role is validated when a vocabulary is supplied.
+
+=== Media block
+
+A base theme declares `media` with `html`, `print`, and `ansi` subsections; the schema requires all three:
+
+[source]
+----
+media {
+  html { class_prefix "sl-" }
+  print { inherit "html" }
+  ansi {
+    default_mode "truecolor"
+    modes "16" "256" "truecolor"
+  }
+}
+----
+
+`html` carries non-empty `class_prefix`. `print` carries `inherit "html"` (schema-fixed) and optional `page_background` and `page_foreground`. `ansi` carries `default_mode` (`truecolor`, `256`, or `16`) and `modes`, a unique array with all three. Child statements take a keyword and one string; `modes` takes one or more strings. Other medium names error. The compiler is permissive about child keys; schema validation restricts them.
+
+=== Provenance block
+
+A `provenance` block contains `key value ...` statements: one argument yields a scalar, several an array in order. Word typing applies (`pygments_notice true` is boolean). Schema-valid provenance requires `upstream`, `upstream_version`, and `license`, and admits `upstream_checksum`, `rouge_name`, `rouge_class`, `source_file`, `extraction`, `extracted_at`, `license` (string or array), `attribution`, and `pygments_notice`. Provenance never affects resolution.
+
+[[derived-themes]]
+== Derived themes
+
+A derived theme's root contains `extends "<base-id>"`. The base resolves via an explicit build callback or sibling source `<base-id>.slt`; a missing base errors and cyclic chains are rejected with the path. Only one base is supported. The derived source contributes identity overrides, optional `fallback`, named styles, selectors, and aliases; palette, base style, media, and provenance are inherited; `extends` is recorded.
+
+Compilation materializes a complete selector matrix. Named definitions are base merged with derived (derived replaces same-named base definitions). Fallback is derived if present, else base. Selector keys are the union of every vocabulary role with an empty modifier array (when a vocabulary is supplied) and every `(role, sorted modifiers)` pair in a base or derived selector, sorted by role then modifiers. Each key's effective style applies: expanded fallback; base selectors along the chain root to leaf; derived selectors along the same chain. Within a role the best selector has the most modifiers under the subset rule; derived selectors override base selectors and later chain roles override earlier ones. All boolean properties are normalized to present, `false` unless set `true`. `source_token` comes from a base selector with the same role and sorted modifiers.
+
+The package records `extends`. `name` defaults to the derived id; `version` and `vocabulary_version` fall back to the base value then `1.0.0`; `variant_of` falls back to the base value. Aliases merge base then derived (derived wins); named styles remain in `named_styles`. Consumers need not know the base. Compilation is deterministic: identical sources and vocabulary yield identical bytes and checksum.
+
+== Style resolution
+
+=== Property application and named expansion
+
+A style expression is a partial map. Absent properties do not change the accumulated value; explicit `false` clears an inherited `true`; explicit strings replace previous strings. Applying an expression overlays only defined properties. Before application, `named` references are expanded recursively, so inline properties win. Extracted themes pin booleans and colors so inherited values can be cancelled.
+
+=== Role chain and selector specificity
+
+Resolution begins with the expanded fallback. If an alias exists for the requested role, a single lookup produces the effective role; aliases are not chained. A role in the vocabulary uses its parent chain root to leaf (for example `literal`, `string`, `string.quoted`, `string.quoted.double`); otherwise the chain drops dot-separated suffixes (`a.b.c` yields `a`, `a.b`, `a.b.c`). For each chain role, selectors whose role equals that chain role and whose modifier array is a subset of the concrete modifiers are candidates. The candidate with the most modifiers wins; equal scores keep the earlier selector. No match contributes nothing. The chosen style is expanded and applied over the accumulated style. Thus modifier-specific selectors beat general, descendants beat ancestors, and explicit properties cancel inherited ones.
+
+=== Normalization and appearance profiles
+
+The final resolved style materializes all seven boolean properties, defaulting to `false`, and carries only string properties that were set.
+
+A consumer may layer a runtime appearance profile without recompiling. A profile is a JSON object of kind `semalume.appearance`, schema version `1.0.0`, with optional `id`, `base_theme`, `named_styles`, an `overrides` array of selector objects (`role`, `modifiers`, `style`), and an optional verified `checksum`. Profile named styles extend theme named styles and replace same-named theme styles. Resolution runs as above, then walks the same chain root to leaf applying the best profile override with the most-modifiers rule. Because profile overrides follow theme selectors, a profile ancestor override beats a more specific theme selector and a modifier-specific override beats a general one. Profiles have no `.slt` syntax.
+
+== Compiled theme package
+
+=== Envelope, canonical form, and checksum
+
+A package is a JSON object with `kind: "semalume.theme"` and `schema_version: "1.0.0"`. Its checksum is the canonical JSON serialization with `checksum` removed — object keys sorted recursively, array order preserved, no insignificant whitespace — SHA-256 hashed and prefixed `sha256:`. A consumer MUST verify `kind`, reject an unsupported schema version, recompute the checksum, and reject a mismatch. JSON serialization follows LutaML RS 3001 and RS 3010; an XML projection follows RS 3006 naming. The builder writes canonical pretty JSON.
+
+=== Package fields
+
+[cols="1,4",options="header"]
+|===
+| Field | Description
+| `kind` | Constant `semalume.theme`
+| `schema_version` | Constant `1.0.0`
+| `id` | Pattern `^[a-z0-9][a-z0-9._-]*$`
+| `name` | Display name (default id)
+| `version` | Semantic version (default `1.0.0`)
+| `vocabulary_version` | Vocabulary version (default `1.0.0`)
+| `variant_of` | Optional variant metadata
+| `extends` | Base theme id; derived only
+| `palette` | `{ "name", "value" }` entries in order
+| `base` | Typically `foreground`, `background`
+| `selectors` | `{ "role", "modifiers", "style", "source_token"? }`
+| `aliases` | Optional role map; omitted when empty
+| `named_styles` | Optional name-to-style map; omitted when empty
+| `fallback` | `{ "role", "style" }`; default role `text`
+| `media` | `html`, `print`, `ansi`
+| `provenance` | Upstream and licensing metadata
+| `checksum` | `sha256:` plus 64 hex digits
+|===
+
+The schema permits a `description` string and a selector `source_role` field, which the compiler never emits. Unknown fields are rejected (`additionalProperties` false); selector `modifiers` are unique. Color, `background` (`transparent` allowed), `font_style`, `font_weight`, and `font_width` are restricted by the schema.
+
+=== Shortened package example
+
+[source,json]
+----
+{
+  "kind": "semalume.theme", "schema_version": "1.0.0",
+  "id": "example-flavor", "name": "example-flavor",
+  "version": "1.0.0", "vocabulary_version": "1.0.0",
+  "extends": "github",
+  "palette": [{ "name": "bgDefault", "value": "#f6f8fa" }],
+  "base": { "foreground": "#24292f", "background": "#f6f8fa" },
+  "named_styles": { "b": { "foreground": "#cc0000", "bold": true, "italic": true, "underline": true } },
+  "selectors": [{ "role": "string.quoted.double", "modifiers": [], "style": {
+    "foreground": "#cc0000", "background": "#f6f8fa",
+    "bold": true, "italic": true, "underline": true,
+    "overline": false, "strikethrough": false,
+    "superscript": false, "subscript": false,
+    "font_family": "monospace" } }],
+  "fallback": { "role": "text", "style": { "foreground": "#24292f", "background": "#f6f8fa" } },
+  "media": { "html": { "class_prefix": "sl-" } },
+  "provenance": { "upstream": "rouge", "upstream_version": "5.1.0", "license": ["MIT", "BSD-2-Clause"] },
+  "checksum": "sha256:..."
+}
+----
+
+The real package has all 90 vocabulary roles and all three media sections.
+
+=== Validation and round trip
+
+Packages validate against `themes/schema/theme.schema.json` (JSON Schema draft 2020-12), requiring `kind`, `schema_version`, `id`, `name`, `version`, `vocabulary_version`, `palette`, `base`, `selectors`, `fallback`, `media`, `provenance`, and `checksum`; `extends`, `aliases`, and `named_styles` are optional. The compiler enforces arity, types, unknown keywords, unresolved bases, and cycles, but not schema identifier and color patterns; schema validation is a separate check. ModelDSL round-trips via `theme_to_dsl` (package to `.slt`) and `derived_theme_to_dsl` (flavor shape). The extractor seals an envelope, emits DSL, recompiles, and asserts checksum equality before writing.
+
+== Media and HTML class contract
+
+=== Class names
+
+HTML assigns each token a role class and zero or more modifier classes from `class_prefix` (default `sl-`). The role class is `prefix + role` with dots replaced by hyphens (`string.quoted.double` becomes `sl-string-quoted-double`). Each modifier class is `prefix + "mod-" + modifier` (`declaration` becomes `sl-mod-declaration`). The class list is the role class then modifier classes in token order. HTML emits one `<span>` per token, including whitespace, with escaped text and this class list.
+
+=== CSS generation
+
+CSS is generated deterministically from a theme, a vocabulary, and an optional profile. If the theme has a base style, `.sl-root` with its present foreground and background is emitted first. Modifier combinations come from selectors with non-empty modifiers (theme and profile), each sorted and de-duplicated. For each role in vocabulary order, the general style is resolved and `.sl-role-class{declarations}` emitted when non-empty. For each combination the role is resolved with those modifiers, and `.sl-role-class.sl-mod-a.sl-mod-b{declarations}` is emitted when non-empty and different from the general declarations.
+
+Declarations use fixed order joined by `;` without spaces: `color`, `background-color`, the `highlight` background, `font-weight` (or `bold` contributing `bold`), `font-style` (or `italic` contributing `italic`), `font-family`, `font-stretch`, `text-decoration` (space-separated `underline`, `overline`, `line-through`), and for superscript or subscript `vertical-align` with `font-size:smaller`. Qualified rules place the role class and all modifier classes in one compound selector, for example `.sl-string-quoted.sl-mod-documentation{...}`.
+
+=== Scoped CSS, print, and ANSI
+
+The Ruby catalog's `css(theme:, scope:)` prefixes each class-selector line with the scope as a descendant selector: `.sl-comment{...}` becomes `sourcecode .sl-comment{...}`. The theme embeds no scope. `media.print` uses `inherit: "html"` with optional page colors. `media.ansi` advertises default and supported modes (`16`, `256`, `truecolor`); the ANSI backend maps resolved colors with nearest-color mapping for reduced modes. All backends resolve through the same precedence.
+
+== Extraction and provenance
+
+The 25 base theme sources are generated by `themes/tools/extract_rouge_themes.rb` from the pinned Rouge 5.1.0 registry through the Rouge-token to semantic-role mapping table. The extractor records effective styles (pinning foreground, background, and booleans because Rouge does not merge ancestor properties), normalizes palette colors to lowercase hex, and derives `base` and `fallback` from the text style. `variant_of` is the longest dotted prefix of the id that is a registry key. Each sealed envelope carries `upstream: "rouge"`, `upstream_version`, `upstream_checksum` (SHA-256 of the sorted gem tree), `rouge_name`, `rouge_class`, `source_file`, `extraction`, `extracted_at`, `license: ["MIT", "BSD-2-Clause"]`, `attribution`, and `pygments_notice: true`. It round-trips DSL and compilation, refusing to write a source on checksum mismatch. The derived flavors extend `github`; the flavor validator proves their outputs differ across HTML plus CSS, ANSI, presentation, LaTeX, PDF, and DOCX without changing grammar or semantics.
+
+== Conformance
+
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, and MAY are to be interpreted as described in RFC 2119.
+
+A conforming theme compiler MUST reject unknown statements, properties, arity, and value types with line-numbered errors; MUST validate roles and modifiers against a supplied vocabulary; MUST require `palette`, `media`, and `provenance` for a base theme and resolve `extends` with cycle detection; MUST emit kind `semalume.theme`, schema version `1.0.0`, and a `sha256:` checksum over canonical JSON excluding `checksum`; MUST materialize derived themes into complete selector matrices with most-modifiers-wins specificity; and MUST be deterministic.
+
+A conforming package MUST satisfy the published schema; a consumer MUST reject a wrong kind, unsupported schema version, or checksum mismatch. A resolver MUST apply fallback, one-hop alias, then selectors along the role chain root to leaf; pick the subset-matching selector with the most modifiers (ties by array order); expand named styles recursively before inline properties; let explicit `false` override inherited `true`; materialize all booleans; layer profile named styles and overrides over the theme; and use one precedence in every backend.
+
+A conforming HTML/CSS generator MUST use role classes `prefix + role` with dots hyphenated, modifier classes `prefix + "mod-" + modifier`, deterministic CSS, and qualified rules only where declarations change, and SHOULD support consumer scoping. A conforming extractor MUST record the provenance fields and SHOULD verify a round trip by checksum. Implementations MAY support appearance profiles and MUST verify a profile checksum when present.
+
+== Examples
+
+The repository's `example-flavor.slt` is a complete derived theme:
+
+[source]
+----
+semalume_theme "example-flavor" {
+  extends "github"
+  named_style "a" {
+    bold true
+  }
+  named_style "b" {
+    foreground "#cc0000"
+    bold true
+    italic true
+    underline true
+  }
+  selector "keyword.constant" {
+    named "a"
+  }
+  selector "string.quoted.double" {
+    font_family "monospace"
+    named "b"
+  }
+  selector "entity.name.label" {
+    font_family "serif"
+    underline true
+    overline true
+  }
+}
+----
+
+The compiled string rule is:
+
+[source,css]
+----
+.sl-string-quoted-double{color:#cc0000;background-color:#f6f8fa;font-weight:bold;font-style:italic;font-family:monospace;text-decoration:underline}
+----
+
+A modifier selector:
+
+[source]
+----
+selector "string.quoted" {
+  modifiers "documentation"
+  foreground "#990000"
+  underline true
+}
+----
