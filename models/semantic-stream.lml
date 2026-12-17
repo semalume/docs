@@ -1,0 +1,190 @@
+lml "1.0"
+
+// Semalume semantic stream model (SML 6).
+// Serialization mappings follow LutaML RS 3001 / RS 3010 / RS 3006.
+
+models SemalumeStreams {
+  namespace SemalumeStream {
+    uri "https://semalume.org/ns/semantic-stream/1.0"
+    prefix "sml"
+  }
+
+  class SemanticStream {
+    definition {
+      Derived, presentation-neutral semantic classification stream for one
+      source unit (SML 6).
+    }
+    attribute kind, String
+    attribute schema_version, String
+    attribute id, String { cardinality 0..1 }
+    attribute source, SourceRef
+    attribute language, String
+    attribute entry, String
+    attribute provenance, Provenance
+    attribute tokens, Token { cardinality 0..n }
+    attribute diagnostics, Diagnostic { cardinality 0..n }
+
+    mapping json {
+      map "kind" kind
+      map "schema_version" schema_version
+      map "id" id
+      map "source" source
+      map "language" language
+      map "entry" entry
+      map "provenance" provenance
+      map "tokens" tokens
+      map "diagnostics" diagnostics
+    }
+
+    mapping xml {
+      element "semantic-stream"
+      namespace SemalumeStream
+      map_attribute "kind" kind
+      map_attribute "schema-version" schema_version
+      map_attribute "id" id
+      map_attribute "language" language
+      map_attribute "entry" entry
+      map_element "source" source
+      map_element "provenance" provenance
+      map_element "token" tokens
+      map_element "diagnostic" diagnostics
+    }
+  }
+
+  class SourceRef {
+    definition {
+      Source identity: UTF-8 encoding, byte length, and SHA-256 digest of the
+      decoded source bytes.
+    }
+    attribute encoding, String
+    attribute byte_length, Integer
+    attribute sha256, String
+    attribute uri, String { cardinality 0..1 }
+    attribute media_type, String { cardinality 0..1 }
+
+    mapping json {
+      map "encoding" encoding
+      map "byte_length" byte_length
+      map "sha256" sha256
+      map "uri" uri
+      map "media_type" media_type
+    }
+
+    mapping xml {
+      element "source"
+      map_attribute "encoding" encoding
+      map_attribute "byte-length" byte_length
+      map_attribute "sha256" sha256
+      map_attribute "uri" uri
+      map_attribute "media-type" media_type
+    }
+  }
+
+  class Provenance {
+    definition {
+      Provenance pins binding the stream to the loaded packages, vocabulary,
+      and engine.
+    }
+    attribute grammar_checksum, String
+    attribute grammar_source_hash, String
+    attribute semantics_checksum, String
+    attribute semantics_source_hash, String
+    attribute vocabulary_version, String
+    attribute engine_name, String
+    attribute engine_version, String
+    attribute embedded, Provenance { cardinality 0..n }
+
+    mapping json {
+      map "grammar_checksum" grammar_checksum
+      map "grammar_source_hash" grammar_source_hash
+      map "semantics_checksum" semantics_checksum
+      map "semantics_source_hash" semantics_source_hash
+      map "vocabulary_version" vocabulary_version
+      map "engine_name" engine_name
+      map "engine_version" engine_version
+      map "embedded" embedded
+    }
+
+    mapping xml {
+      element "provenance"
+      map_attribute "grammar-checksum" grammar_checksum
+      map_attribute "grammar-source-hash" grammar_source_hash
+      map_attribute "semantics-checksum" semantics_checksum
+      map_attribute "semantics-source-hash" semantics_source_hash
+      map_attribute "vocabulary-version" vocabulary_version
+      map_attribute "engine-name" engine_name
+      map_attribute "engine-version" engine_version
+      map_element "embedded" embedded
+    }
+  }
+
+  class Token {
+    definition {
+      One semantic token span. Text is not carried; it is the source slice
+      from offset to offset + length.
+    }
+    attribute offset, Integer
+    attribute length, Integer
+    attribute role, String
+    attribute modifiers, String { cardinality 0..n }
+    attribute language, String { cardinality 0..1 }
+    attribute line, Integer { cardinality 0..1 }
+    attribute column, Integer { cardinality 0..1 }
+
+    mapping json {
+      map "offset" offset
+      map "length" length
+      map "role" role
+      map "modifiers" modifiers
+      map "language" language
+      map "line" line
+      map "column" column
+    }
+
+    mapping xml {
+      element "token"
+      map_attribute "offset" offset
+      map_attribute "length" length
+      map_attribute "role" role
+      map_element "modifier" modifiers
+      map_attribute "language" language
+      map_attribute "line" line
+      map_attribute "column" column
+    }
+  }
+
+  class Diagnostic {
+    definition {
+      Classification diagnostic: code, severity, message, optional span and
+      derived position.
+    }
+    attribute code, String
+    attribute severity, String
+    attribute message, String
+    attribute offset, Integer { cardinality 0..1 }
+    attribute length, Integer { cardinality 0..1 }
+    attribute line, Integer { cardinality 0..1 }
+    attribute column, Integer { cardinality 0..1 }
+
+    mapping json {
+      map "code" code
+      map "severity" severity
+      map "message" message
+      map "offset" offset
+      map "length" length
+      map "line" line
+      map "column" column
+    }
+
+    mapping xml {
+      element "diagnostic"
+      map_attribute "code" code
+      map_attribute "severity" severity
+      map_attribute "message" message
+      map_attribute "offset" offset
+      map_attribute "length" length
+      map_attribute "line" line
+      map_attribute "column" column
+    }
+  }
+}
