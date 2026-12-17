@@ -279,29 +279,20 @@ For the source `{"a": 1}` (8 bytes, classified as JSON, entry `main`, source dig
 }
 ----
 
-The XML representation follows the LML XML mapping (namespace and element names illustrative per RS 3006):
+The XML representation is the LML XML mapping of `models/semantic-stream.lml` (RS 3006), emitted for the same stream by the compiled model:
 
 [source,xml]
 ----
-<semanticStream xmlns="https://semalume.org/ns/semantic-stream/1.0"
-                schema_version="1.0.0">
-  <source encoding="utf-8" byte_length="8"
-          sha256="sha256:f9d86028c6e0d64e225186f96acb69338b2c59764df79162107f5c4bb34d1310"/>
-  <language>json</language>
-  <entry>main</entry>
-  <provenance>
-    <grammar_checksum>sha256:0414a6270588bac192ffa0ed482861e991e1402a54ae12eb861ac0f7003d1582</grammar_checksum>
-    <vocabulary_version>1.0.0</vocabulary_version>
-    <engine_name>semalume-rs</engine_name>
-    <engine_version>0.1.0</engine_version>
-  </provenance>
-  <tokens>
-    <token offset="0" length="1" role="punctuation"><modifiers/></token>
-    <token offset="1" length="3" role="entity.name.label"><modifiers/></token>
-    <!-- remaining tokens in source order -->
-  </tokens>
-  <diagnostics/>
-</semanticStream>
+<semantic-stream xmlns="https://semalume.org/ns/semantic-stream/1.0" kind="semalume.semantic-stream" schema-version="1.0.0" id="sha256:8bf5144e1d0e09918335e7f917c97a3ed18ffa504dd1ee8d965834e4bc761d48" language="json" entry="main">
+  <source encoding="utf-8" byte-length="8" sha256="sha256:f9d86028c6e0d64e225186f96acb69338b2c59764df79162107f5c4bb34d1310"/>
+  <provenance grammar-checksum="sha256:0414a6270588bac192ffa0ed482861e991e1402a54ae12eb861ac0f7003d1582" grammar-source-hash="sha256:174a1fdfd92bbca1e6b14b82e48758c9722fc39c85937330c0b9e6c122bbf774" semantics-checksum="sha256:3d5f634a2a05464ec388b74d0e2ec2de272aed3d7ac2a4fe12415af9e74028a9" semantics-source-hash="sha256:74e78e753b0af137402c74c43004c4d620dd7f6638a69f1203f1ad7b5e3e7181" vocabulary-version="1.0.0" engine-name="semalume-rs" engine-version="0.1.3"/>
+  <token offset="0" length="1" role="punctuation" line="1" column="1"/>
+  <token offset="1" length="3" role="entity.name.label" line="1" column="2"/>
+  <token offset="4" length="1" role="punctuation" line="1" column="5"/>
+  <token offset="5" length="1" role="whitespace" line="1" column="6"/>
+  <token offset="6" length="1" role="number.integer" line="1" column="7"/>
+  <token offset="7" length="1" role="punctuation" line="1" column="8"/>
+</semantic-stream>
 ----
 
 For the malformed source `{"a": ` (6 bytes), the classifier emits `invalid` at offset 0, length 5, modifier `recovered`, and `whitespace` at offset 5, length 1, plus a `parse-recovery` diagnostic at offset 6 (severity `warning`, line 1, column 7). The diagnostic is a separate record and does not alter the token sequence.
