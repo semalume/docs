@@ -1,7 +1,7 @@
 = SML 4: The Semalume formatting language (.smlf) and semalume.formatting package
 :docnumber: 4
 :edition: 1
-:revdate: 2026-12-17
+:revdate: 2026-12-18
 :copyright-year: 2026
 :language: en
 :title: The Semalume formatting language (.smlf) and semalume.formatting package
@@ -106,6 +106,31 @@ An option statement is `option <name> <value>`, exactly two arguments. The name 
 
 All construct statements take quoted strings; multiple arguments are appended in source order. `space_after` names tokens attaching to the next token without a space (for example `:`). `no_space_before` names tokens that never take a leading space (for example `,` and `;`); `no_space_after` names tokens that never take a trailing space (for example `.`). Separator tokens allow a break after them, and triggers enable on-type formatting.
 
+=== Block construct statements
+
+A block-document language (for example Markdown or AsciiDoc) declares its block syntax with `block <kind> { ... }` statements. The block statements build the optional `constructs.blocks` object of the package; when it is absent the token-based formatter applies. Each block body contains one `field value` line per field; fields take a single quoted string, integer, or boolean, except `bullets` and `ordered`, which take quoted string lists. Unknown block kinds or fields are errors.
+
+[cols="1,3",options="header"]
+|===
+| Kind | Fields (defaults)
+
+| `heading` | `marker` (required single character), `max_level` (`6`), `space_after` (`true`), `trim_indent` (`true`)
+| `fence` | `marker` (required string), `min_length` (`3`), `allow_info` (`false`)
+| `list` | `bullets` (`[]`), `ordered` (`[]`), `repeat` (`false`), `indent` (`content`)
+| `table` | `delimiter` (required single character), `align_columns` (`true`)
+| `callout` | `open` and `close` (required strings), `align_columns` (`true`)
+|===
+
+Block semantics are line-oriented:
+
+* `heading` — a line beginning (after leading spaces) with 1 to `max_level` marker characters is a heading. Leading indentation is removed when `trim_indent` is true, the marker run is preserved, the title is separated from the markers by a single space when `space_after` is true (an empty title leaves the markers alone), and trailing whitespace is trimmed.
+* `fence` — an opening line (at most three leading spaces) starts with at least `min_length` marker characters; an optional info string is accepted only when `allow_info` is true. Body lines are verbatim until a closing line (at most three leading spaces, at least the opening run length, trailing whitespace only) or end of input. Opening and closing lines are trailing-trimmed.
+* `list` — bullet items start with a bullet marker and ordered items with an ordered marker followed by whitespace. Without `repeat`, a bullet marker is a single character and an ordered marker is digits followed by one of the `ordered` delimiters; with `repeat`, a run of the bullet character or of an `ordered` delimiter is accepted. Items are normalized to `<indent><marker> <text>`. Following non-blank, non-block lines indented more than the item's base indent are continuation lines and are re-indented to the item's content column (indent plus marker width plus one).
+* `table` — two or more consecutive lines starting with the delimiter and containing at least two delimiter characters form a table. Cell counts must agree and at least one separator row (cells of `-` and `:` with at least one dash) is required; otherwise the block is left untouched. Columns are padded to the widest cell; separator cells are preserved verbatim; leading or trailing `:` on separator cells selects left, right, or center alignment of the column's content.
+* `callout` — inside fence bodies, consecutive lines ending with `open` + digits + `close` markers are aligned so that each marker starts at the same column (the widest prefix plus one space).
+
+Block formatting is deterministic and line-oriented. It changes whitespace only (token and trivia preservation), returns at most one minimal edit, and is idempotent. Malformed input (a stream carrying `invalid` tokens) and ranges that partially overlap a fence yield no edits.
+
 === Source example
 
 `grammars/formatting/json.smlf` is a complete source:
@@ -162,7 +187,7 @@ A compiled package is a JSON object with keys `kind` (constant `semalume.formatt
 
 === Distribution, absence, and unknown syntax
 
-A runtime loads a formatting package with `FormattingModel::load` or `from_json`, which check that `kind` is `semalume.formatting`. Missing options and constructs take defaults. With no model, every entry point substitutes `FormattingModel::generic(language)`: default options, pairs `{}`, `[]`, `()`, separator `,`, `space_after` `:`, `no_space_before` `,` and `;`, `no_space_after` `.`, and triggers `}`, `]`, `)`, newline, and `;`. A model for another language is not rejected by the engine; the caller selects the model and the language field is metadata. When source text contains syntax the lexicon cannot recognize, the stream carries `invalid`, `unparsed`, or recovered tokens and the formatter leaves the document untouched. A malformed model (wrong kind, invalid JSON, wrong types) is rejected before tokenization.
+A runtime loads a formatting package with `FormattingModel::load` or `from_json`, which check that `kind` is `semalume.formatting`. Missing options and constructs take defaults. A package whose `constructs.blocks` object is non-empty is formatted by the block formatter (`format_block_document`, `format_range_blocks`); otherwise the token-based formatter applies. With no model, every entry point substitutes `FormattingModel::generic(language)`: default options, pairs `{}`, `[]`, `()`, separator `,`, `space_after` `:`, `no_space_before` `,` and `;`, `no_space_after` `.`, and triggers `}`, `]`, `)`, newline, and `;`. A model for another language is not rejected by the engine; the caller selects the model and the language field is metadata. When source text contains syntax the lexicon cannot recognize, the stream carries `invalid`, `unparsed`, or recovered tokens and the formatter leaves the document untouched. A malformed model (wrong kind, invalid JSON, wrong types) is rejected before tokenization.
 
 == Formatting engine
 
