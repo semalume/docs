@@ -223,3 +223,11 @@ An LSP server MUST implement the stdio framing, initialization and capability ne
 An SMP server MUST implement the NDJSON transport, version `1.0.0` initialization, and the methods, result shapes, and error codes specified in <<smp-section>>; MUST push `smp/event` only to matching subscriptions; MUST roll back failed transactional batches; and MUST clear the content-addressed memo on invalidation.
 
 Both servers MUST NOT emit appearance or infer presentation values in protocol tokens; MUST return deterministic, source-ordered results; and MUST keep protocol behaviour a pure function of the model, document text, and connection state. The reference conformance tools are `grammars/tools/lsp_conformance.rb` and `grammars/tools/smp_conformance.rb`, with receipts under `grammars/receipts/`.
+
+== MCP stdio bridge
+
+`semalume-rs mcp` exposes a Model Context Protocol server over newline-delimited JSON-RPC 2.0 on stdio. It implements `initialize` (protocol negotiation, `capabilities: {"tools": {}}`, `serverInfo`), `notifications/initialized`, `ping`, `tools/list`, and `tools/call`, with JSON-RPC error codes `-32700`, `-32600`, `-32601`, `-32602`, and `-32000`. The tools are `tokenize`, `semantic_tokens`, `diagnostics`, `format`, `cst`, and `hover`; each accepts optional per-call `grammar` and `classification` overrides and shares the engine model with the CLI, LSP and SMP adapters.
+
+== LSP 3.18/3.19 extensions
+
+The LSP adapter advertises and implements `inlineCompletionProvider` with `textDocument/inlineCompletion` returning an inline completion list (`{items: [...]}`), proposes identifier-prefix candidates with `insertText`, `filterText`, and a same-line range, and returns an empty list when no candidate applies. It tracks the client capability `workspace.foldingRange.refreshSupport` and sends `workspace/foldingRange/refresh` after document changes when enabled. Completion responses honour client-advertised `completionList.itemDefaults` and completion item `applyKind` semantics (1 = replace, 2 = merge) when the client advertises them. Extensions beyond LSP 3.18 are surfaced under `experimental.semalume.lsp319` and gated on client capability.

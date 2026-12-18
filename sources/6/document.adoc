@@ -296,3 +296,9 @@ The XML representation is the LML XML mapping of `models/semantic-stream.lml` (R
 ----
 
 For the malformed source `{"a": ` (6 bytes), the classifier emits `invalid` at offset 0, length 5, modifier `recovered`, and `whitespace` at offset 5, length 1, plus a `parse-recovery` diagnostic at offset 6 (severity `warning`, line 1, column 7). The diagnostic is a separate record and does not alter the token sequence.
+
+== Semantic index and SCIP-style export
+
+A consumer MAY build a cross-document semantic index from tokenized documents. The index records definitions (tokens whose role is declaration-like, e.g. `entity.name.function`, `entity.name.class`, `entity.name.type`, `entity.name.namespace`, `entity.name.variable`, `entity.name.constant`, or pairs of declaration keyword and identifier) and occurrences grouped by normalized name (surrounding quotes stripped; ranges cover the inner identifier). Lookups prefer document-local definitions and references, falling back to workspace scope. The index exposes document symbols, workspace symbol search, definition, references, rename (returning text edits), and a SCIP-style JSON export with a metadata block, documents with occurrences (symbol, range, role: definition or reference, enclosing range, syntax kind), and a symbol table.
+
+The command line exposes the index as `semalume-rs index --grammar G --classification C (--file URI=FILE ... | --input FILE | --dir DIR) [--output FILE]`, and the Semalume Model Protocol exposes `smp/workspaceSymbols`, `smp/definition`, and `smp/references` over open documents. Resolution is name-based and scope-insensitive; languages that declare richer symbol rules MAY refine kinds and scopes without changing the transport.
