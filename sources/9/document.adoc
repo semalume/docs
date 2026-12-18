@@ -31,7 +31,11 @@ This document specifies:
 * the structure and validation requirements of the language manifest (`kind` `semalume.language`) and of the language package index (`kind` `semalume.language-package`);
 * canonical JSON serialization, checksum computation, and source-hash identity conventions used across packages;
 * the consumer contract for resolving languages, loading embedded-language closures, caching runtimes, selecting themes, applying scoped CSS, and locating the vocabulary;
-* the rule that library packages have no side effects, together with the distribution contract for a data directory.
+* the rule that library packages have no side effects, together with the distribution contract for a data directory;
+* the data distribution formats: the shared artifact reference, `semalume.bundle`, `semalume.collection`, `semalume.lock`, and `semalume.registry`, including the immutable content-addressed URL scheme;
+* the shared cache layout, cache index, atomic writes, locking, checksum verification, lifecycle and garbage collection, and the no-implicit-network rule for core runtimes;
+* runtime, schema, and vocabulary compatibility rules and embedded dependency closure validation;
+* online and browser data loading, client-side verification, browser caching, and the Web Worker tokenization boundary.
 
 This document does not specify:
 
@@ -101,6 +105,22 @@ catalog:: A consumer-side resolver over a data directory that resolves languages
 provenance record:: The machine-readable upstream attribution stored in a language manifest or compiled theme package; its policy is specified in SML 14.
 
 vocabulary:: The canonical semantic role and modifier set, `kind` `semalume.vocabulary`, versioned with `version`, and copied to the data directory as `vocabulary.json`.
+
+artifact reference:: The shared object shape (also called a Ref) identifying one artifact by `kind`, `id`, `version`, and `checksum`, with optional files, byte digests, URLs, provenance, and license fields; used inside bundles, lockfiles, registries, and the cache index (Clause 13).
+
+bundle:: A self-contained distribution document, `kind` `semalume.bundle`, stored as `semalume.bundle.json` at a bundle root, listing the artifacts and vocabulary it ships together with a runtime compatibility range (Clause 13).
+
+collection:: A named set of artifact requirements with version constraints, `kind` `semalume.collection`, stored as `<id>.collection.json` or any conforming name (Clause 13).
+
+lockfile:: A pinned record of the exact artifact versions and checksums resolved for a collection, `kind` `semalume.lock`, stored as `semalume.lock.json` (Clause 13).
+
+registry index:: A published catalog of bundles, artifacts, vocabulary, license aggregation, provenance, and an optional signature, `kind` `semalume.registry`, stored as `index.json` at a registry root (Clause 13).
+
+shared cache:: The per-user content-addressed store of verified artifact bytes together with a materialized data-directory view and a `semalume.cache-index` index, rooted by the cache root resolution order (Clause 14).
+
+data manager:: The explicit `semalume data` command family, the only component permitted to access the network and write the shared cache (Clause 14).
+
+runtime compatibility range:: The `runtime_compat` object of a bundle, with inclusive `min` and optional exclusive `max`, constraining which runtime engine versions accept the bundle (Clause 15).
 
 == Source trees and authoring sources
 
@@ -359,6 +379,292 @@ A data directory may be distributed in any of several ways: bundled inside or al
 
 Version identity in the data directory is carried by `schema_version` constants (`1.0.0` for the manifest, package index, semantics, theme, formatting, and build-index documents), the language manifest `version` (semantic versioning; breaking changes bump the major component), the compiled package checksum, and `vocabulary_version`. A consumer that pins a distribution MUST be able to record the language package checksums and the theme checksums it was verified against; provenance pins (`upstream`, `upstream_version`, `upstream_checksum`) are specified in SML 14.
 
+The bundle, collection, lockfile, and registry formats of Clause 13 formalize these distribution mechanisms and add self-contained bundles, constrained resolution, pinned lockfiles, and content-addressed fetching. Clause 14 defines the shared cache and the explicit `semalume data` manager that populates it; Clauses 15 and 16 define runtime and vocabulary compatibility and online loading.
+
+== Data distribution formats
+
+Data distribution and caching use five JSON documents, each validatable against a JSON Schema in `semalume/grammars/schema/` (`bundle.schema.json`, `collection.schema.json`, `lockfile.schema.json`, `registry.schema.json`, and `cache-index.schema.json`) and each serialized with the canonical JSON rules of Clause 10. Checksums are `sha256:` followed by 64 lowercase hexadecimal digits. Where a distribution document is declared in LML, its declaration and JSON and XML serialization follow LutaML RS 3001, RS 3006, and RS 3010 and are not restated here.
+
+The manifest checksum rule of Clause 10 applies to every distribution document whose schema defines a `checksum` field (at present `semalume.bundle`): the `checksum` is the `sha256:` digest of the canonical JSON of the document with its `checksum` field removed, and a reader MUST recompute it and reject a document whose checksum does not match.
+
+=== Shared artifact reference
+
+An artifact reference (Ref) is the shared object shape used by bundles, lockfiles, registries, and the cache index to identify one compiled artifact. Its required fields are `kind`, `id`, `version`, and `checksum`; `kind` is one of `language`, `theme`, or `formatting`. The fields are:
+
+[cols="2,3,3",options="header"]
+|===
+| Field | Applies to | Meaning
+| `kind` | all | Artifact family: `language`, `theme`, or `formatting`
+| `id` | all | Stable lowercase artifact identifier matching `^[a-z][a-z0-9_]*$`
+| `version` | all | Exact 3-part artifact version `MAJOR.MINOR.PATCH`
+| `schema_version` | language; optional elsewhere | The artifact's own `schema_version` (`1.0.0` today)
+| `checksum` | all | `sha256:` checksum of the compiled semantics, theme, or formatting package
+| `grammar_checksum` | language | `sha256:` checksum of the compiled PARG artifact (PN 2)
+| `source_hash` | language | `sha256:` source hash recorded in the sealed PARG envelope
+| `embedded` | language | Sorted array of language identifiers in the transitive embedded closure, excluding the language itself
+| `files` | bundle | Object mapping artifact role to a path relative to the bundle root; roles are `package`, `grammar`, `semantics` for a language, `theme` for a theme, and `formatting` for formatting
+| `file_sha256` | bundle, registry; optional in lockfiles | Object mapping the same roles to the `sha256:` digest of the exact file bytes
+| `urls` | bundle, registry; optional in lockfiles | Object mapping the same roles to absolute URLs, normally the immutable content-addressed URL scheme of this clause
+| `provenance` | optional | Provenance object copied verbatim from the language manifest or compiled theme package (SML 14)
+| `license` | optional | License identifier or array of license identifiers
+|===
+
+A language reference MUST carry `schema_version`, `grammar_checksum`, `source_hash`, and `embedded`. A theme or formatting reference MUST NOT carry `grammar_checksum`, `source_hash`, or `embedded`. The `embedded` array MUST be the transitive embedded closure computed from the compiled semantics package's `embedded` declarations (Clause 11), MUST be sorted in ascending code-point order, MUST be duplicate-free, and MUST exclude the language's own identifier.
+
+=== Semalume bundle (`semalume.bundle`)
+
+A bundle is a self-contained distribution unit stored as `semalume.bundle.json` at the bundle root. It has the following fields:
+
+[cols="2,3,3",options="header"]
+|===
+| Field | Requirement | Meaning
+| `kind` | Constant `semalume.bundle` | Identifies the document as a bundle manifest
+| `schema_version` | Constant `1.0.0` | Bundle manifest schema version
+| `bundle_version` | 3-part version | Version of the bundle snapshot
+| `vocabulary_version` | 3-part version | Version of the vocabulary the bundle targets
+| `runtime_compat` | Object | Runtime compatibility range (Clause 15): required `min`, optional `max`
+| `vocabulary` | Object | Copied vocabulary: `path` relative to the bundle root, and `sha256` of its exact bytes
+| `entries` | Array, at least one | Artifact Refs sorted by (`kind`, `id`)
+| `checksum` | `sha256:` | Manifest checksum: canonical JSON of the document with `checksum` removed
+|===
+
+The bundle MUST satisfy the following invariants:
+
+* `entries` MUST be sorted by `kind`, then `id`, in ascending code-point order, and no two entries may share the same (`kind`, `id`) pair.
+* Every language entry's `embedded` closure MUST be complete: for each identifier `e` in `entry.embedded`, an entry with `kind` `language` and `id` `e` MUST be present in `entries`. A bundle is self-contained; a validator MUST reject a bundle with an incomplete closure, naming the language and the missing embedded identifiers.
+* `vocabulary_version` MUST equal the `version` of the vocabulary document at `vocabulary.path`, and the SHA-256 of that file's exact bytes MUST equal `vocabulary.sha256`. A mismatch is a hard diagnostic naming both versions, or both digests.
+* Every language entry's `schema_version` major version MUST be one the runtime supports (Clause 15). An entry with an unknown schema major MUST be rejected with a diagnostic naming the artifact id, its version, its schema version, and the supported major versions.
+* `checksum` MUST equal the recomputed manifest checksum (Clause 10).
+* When `file_sha256` is present, each digest MUST equal the SHA-256 of the referenced file's exact bytes.
+
+A bundle requires no network access to be used: all artifacts its `entries` reference are addressable relative to the bundle root through `files`, and the referenced files MUST exist when the bundle is distributed as an unpacked directory or tarball.
+
+=== Semalume collection (`semalume.collection`)
+
+A collection is a named set of artifact requirements, stored as `<id>.collection.json` or any conforming file name. It has the following fields:
+
+[cols="2,3,3",options="header"]
+|===
+| Field | Requirement | Meaning
+| `kind` | Constant `semalume.collection` | Identifies the document as a collection
+| `schema_version` | Constant `1.0.0` | Collection schema version
+| `id` | Identifier pattern | Collection identifier
+| `version` | 3-part version | Collection version
+| `title` | String, optional | Human-readable collection title
+| `description` | String, optional | Collection description
+| `languages` | Array of requirements, optional | Language requirements
+| `themes` | Array of requirements, optional | Theme requirements
+| `formatting` | Array of requirements, optional | Formatting requirements
+| `aliases` | Object, optional | Alias map from an alternate id to a canonical id
+| `include_embedded` | Boolean, optional, default `true` | Whether the resolver pulls in the transitive embedded closure of each required language
+|===
+
+`kind`, `schema_version`, `id`, and `version` are required, and at least one of `languages`, `themes`, or `formatting` MUST be non-empty. Each requirement is an object with required `id` and a `version` constraint string.
+
+A version constraint string is `*` (any version) or a conjunction (comma-separated; all comparators must hold) of comparators. Each comparator has the form `<op><version>`, where `<version>` is a 3-part version `MAJOR.MINOR.PATCH` of non-negative integers and `<op>` is one of `>=`, `<=`, `>`, `<`, `=`, `!=`; an exact version is `=<version>`. The shorthands `^x.y.z` (equivalent to `>=x.y.z, <(x+1).0.0`) and `~x.y.z` (equivalent to `>=x.y.z, <x.(y+1).0`) are also valid comparators. Whitespace around commas and operators is insignificant. A malformed constraint string MUST be reported as a validation error naming the collection, the requirement, and the offending constraint.
+
+An `id` in a requirement list MAY be an alias from `aliases`; the resolver expands aliases first, mapping each alias key to its canonical identifier, before matching requirements against available artifact identifiers. `include_embedded` defaults to `true`; when `true`, the resolver adds the transitive embedded closure of each required language, and when `false` only the explicitly required languages are resolved.
+
+Resolution semantics are:
+
+. Expand aliases in every requirement `id`.
+. For each (`kind`, `id`), gather all applicable constraints; duplicate requirements on the same `id` conjoin their constraints.
+. Among the available versions of that artifact (from a bundle, a registry, or the cache), select the highest version satisfying all constraints under 3-part version ordering. If no version satisfies them, fail with an actionable diagnostic naming the artifact id, the constraints, and the available versions.
+. When `include_embedded` is `true`, add the transitive embedded closure of each selected language, resolving each embedded language against available versions; a missing embedded language is an error naming the requiring language and the missing language.
+. Emit the pinned entry set sorted by (`kind`, `id`); this is the content a lockfile records.
+
+=== Semalume lock (`semalume.lock`)
+
+A lockfile records the exact resolution of a collection and is stored as `semalume.lock.json`. It has the following fields:
+
+[cols="2,3,3",options="header"]
+|===
+| Field | Requirement | Meaning
+| `kind` | Constant `semalume.lock` | Identifies the document as a lockfile
+| `schema_version` | Constant `1.0.0` | Lockfile schema version
+| `collection` | Object | Required `id` and `version` of the collection that was resolved
+| `bundle_version` | 3-part version, optional | Bundle version the resolution was taken from
+| `vocabulary_version` | 3-part version, optional | Vocabulary version in effect
+| `entries` | Array, at least one | Pinned artifact Refs sorted by (`kind`, `id`)
+|===
+
+Required fields are `kind`, `schema_version`, `collection` (`id` and `version`), and `entries`. Each entry is pinned: its `version` is exact, its `checksum` is the semantics, theme, or formatting package checksum, and a language entry additionally carries `grammar_checksum`, `source_hash`, and `embedded`. Lockfile entries omit the `files`, `urls`, `file_sha256`, and `provenance` fields of a bundle reference, because no bytes are shipped in a lockfile. `entries` MUST be sorted by (`kind`, `id`) and MUST contain only the entries the collection needs: the required languages, their embedded closure, themes, and formatting.
+
+Verification is deterministic. Resolving the same collection against the locked entries MUST reproduce exactly the locked set: the same (`kind`, `id`) pairs, the same exact versions, and the same `checksum`, `grammar_checksum`, `source_hash`, and `embedded` values. A mismatch is reported deterministically with a stable message ordering sorted by `kind`, then `id`, then field name: a missing locked entry, an unlocked extra entry, a version difference, or a checksum difference each produce a distinct diagnostic naming the artifact, the locked value, and the resolved value.
+
+A lockfile enables offline preloading: a runtime or data manager that has all locked artifacts in the shared cache, matched by exact `version` and checksums, MUST load them without network access. When a locked artifact is absent from the cache, the failure MUST name the artifact id and version and MUST NOT trigger an implicit download (Clause 14).
+
+=== Semalume registry (`semalume.registry`)
+
+A registry index is published as `index.json` at a registry root, for example `https://www.semalume.org/data/index.json`. It has the following fields:
+
+[cols="2,3,3",options="header"]
+|===
+| Field | Requirement | Meaning
+| `kind` | Constant `semalume.registry` | Identifies the document as a registry index
+| `schema_version` | Constant `1.0.0` | Registry schema version
+| `registry_version` | 3-part version | Registry snapshot version
+| `vocabulary_version` | 3-part version | Vocabulary version published by the registry
+| `bundles` | Array of bundle records | Published bundles, sorted by `bundle_version`
+| `artifacts` | Array of Refs | Published artifacts with `urls` and `file_sha256`, sorted by (`kind`, `id`, `version`)
+| `vocabulary` | Object | Required `version`, `url`, and `sha256` of the vocabulary document
+| `licenses` | Object | Aggregation of license identifiers over published artifacts, mapping each license identifier to its artifact count
+| `provenance` | Array of records | Provenance aggregation: objects with `id` and `provenance`, verbatim from the referenced artifacts (SML 14)
+| `signature` | Object, optional | Signature: `algorithm` (for example `ed25519`), `key_id`, and `signature`
+| `mirrors` | Array of strings, optional | Base URLs of mirror registries
+|===
+
+Each bundle record has `bundle_version`, `vocabulary_version`, `runtime_compat`, `checksum` (the bundle manifest checksum), `manifest_url`, `tarball_url`, and `tarball_sha256`. The `bundles` array MUST be sorted by `bundle_version`, and `artifacts` MUST be sorted by (`kind`, `id`, `version`). `signature` is optional; when present, a client that holds the named verification key SHOULD verify the index before trusting it, and MUST report a signature verification failure rather than silently ignoring the signature.
+
+Published artifact bytes are addressed by an immutable content-addressed URL scheme:
+
+----
+https://www.semalume.org/data/objects/sha256/<file-bytes-hex>/<basename>
+----
+
+where `<file-bytes-hex>` is the lowercase hexadecimal SHA-256 digest of the exact file bytes and `<basename>` is the canonical file name, for example `json.parg.json`, `json.smls.json`, `json.package.json`, `json.parg.meta.json`, or `github.smlt.json`. A client MUST verify the bytes against the digest in the URL, and against `file_sha256` when present, before use; an object whose bytes do not hash to `<file-bytes-hex>` MUST be rejected.
+
+When `mirrors` is present, a client SHOULD try the primary registry first and then each mirror base URL in order, requesting `<base>/objects/sha256/...` for objects and `<base>/index.json` for the index. Fallback MUST be transparent to the caller and MUST still enforce every checksum.
+
+Servers SHOULD publish immutable objects with cache headers `Cache-Control: public, max-age=31536000, immutable`, since a content-addressed object never changes. The registry index and bundle manifests MUST be revalidated rather than cached as immutable (`Cache-Control: no-cache`, with an `ETag` or equivalent validator); a change to `index.json` is the only signal of new bundle versions.
+
+== Shared cache and the data manager
+
+The shared cache is a per-user, content-addressed store of verified artifact bytes together with a materialized data-directory view and a cache index. The cache is shared by every runtime and tool the user runs and is written only by the explicit data manager; it is governed by the no-implicit-network rule below.
+
+=== Cache root and layout
+
+The cache root is resolved in this order, first match wins:
+
+. the `SEMALUME_CACHE` environment variable when set to a non-empty path;
+. `$XDG_CACHE_HOME/semalume` when `XDG_CACHE_HOME` is set to a non-empty path;
+. `~/.cache/semalume`.
+
+The cache layout is:
+
+[cols="3,4",options="header"]
+|===
+| Path under the cache root | Content
+| `index.json` | Cache index, `kind` `semalume.cache-index`
+| `objects/sha256/<hex>/<name>` | Immutable blob; `<hex>` is the SHA-256 of the exact file bytes, `<name>` the canonical basename
+| `languages/<id>/<id>.package.json` | Materialized language package index
+| `languages/<id>/<id>.parg.json` | Materialized compiled PARG artifact
+| `languages/<id>/<id>.smls.json` | Materialized compiled semantics package
+| `languages/<id>/<id>.parg.meta.json` | Materialized PARG metadata, when the artifact carries one
+| `themes/<id>.smlt.json` | Materialized compiled theme package
+| `formatting/<id>.smlf.json` | Materialized compiled formatting package
+| `vocabulary.json` | Materialized vocabulary copy
+| `.lock` | Lock file guarding cache mutations
+|===
+
+`objects/sha256/<hex>/<name>` stores each artifact file once, addressed by the digest of its exact bytes; `<name>` is the canonical basename (`json.parg.json`, `json.smls.json`, `json.package.json`, `json.parg.meta.json`, `github.smlt.json`). The materialized files under `languages/`, `themes/`, `formatting/`, and `vocabulary.json` form a data-directory view equal to the layout of Clause 6: each materialized file is a copy or hard link of its object, so a consumer can point `SEMALUME_DATA` at the cache root and read it as a data directory. A materialized file's bytes MUST equal its object's bytes and MUST verify against the cache index.
+
+=== Cache index (`semalume.cache-index`)
+
+The cache root's `index.json` records what is installed. It has the following fields:
+
+[cols="2,3,3",options="header"]
+|===
+| Field | Requirement | Meaning
+| `kind` | Constant `semalume.cache-index` | Identifies the document as a cache index
+| `schema_version` | Constant `1.0.0` | Cache index schema version
+| `vocabulary` | Object, optional | Installed vocabulary with `version` and `sha256`
+| `artifacts` | Array | Installed artifact records
+|===
+
+Each artifact record requires `kind`, `id`, `version`, `checksum`, `path`, and `origin`. `path` is the materialized directory relative to the cache root, for example `languages/json`. A language record also carries `grammar_checksum`, `source_hash`, and a `files` object mapping the roles `package`, `grammar`, and `semantics` (and optionally `meta`) to objects with `path` relative to the cache root (for example `objects/sha256/<hex>/json.parg.json`) and `sha256` of the exact bytes. The `origin` string records where the artifact was obtained, for example `registry:https://www.semalume.org/data` or `bundle:<bundle-version>`.
+
+=== Atomic writes, locking, and verification
+
+Every cache mutation (adding or removing objects, materializing a data-directory view, updating the index) MUST be atomic: write a temporary file in the same directory, then rename it into place, so readers never observe a partial file or a half-updated index. Cache mutations MUST take an exclusive lock on `<cache>/.lock` (`flock` or `File::LOCK_EX`), and readers MUST NOT read a cache state that has not been committed to the index.
+
+Every load MUST verify integrity: a consumer reading a materialized artifact or object recomputes the SHA-256 of the exact bytes and compares it with `file_sha256` or `sha256` in the index and with the digest in the object path, and recomputes the artifact's canonical checksum. A mismatch MUST be reported as an error, MUST NOT be silently repaired, and the untrusted artifact MUST NOT be loaded. The `semalume data verify` command recomputes every blob's byte digest and every artifact's canonical checksum and reports inconsistencies.
+
+=== The data manager and cache lifecycle
+
+The explicit data manager is the `semalume data` command family. Its commands are:
+
+[cols="2,4",options="header"]
+|===
+| Command | Behavior
+| `semalume data install <id>[@<version>]...` | Resolve and install the named artifacts (and the vocabulary) into the cache; record `origin` and update the index
+| `semalume data fetch <bundle\|collection\|lockfile>` | Fetch the objects referenced by a bundle, collection, or lockfile into the cache
+| `semalume data update` | Refresh the registry index and install the latest versions permitted by the current collection or lock context
+| `semalume data verify` | Recompute every blob's byte digest and every artifact's canonical checksum
+| `semalume data list` | Print the installed artifacts with versions, checksums, and origins
+| `semalume data remove <id>` | Uninstall an artifact id: drop its index entry and materialized files, keeping blobs still referenced by others
+| `semalume data gc` | Remove unreferenced objects and stale materialized files
+|===
+
+`remove` removes only the named artifact's index entry and materialized view; shared objects still referenced by another installed artifact MUST remain until `gc` runs. `gc` removes objects under `objects/sha256/` that no surviving index entry references, and stale materialized files that no index entry describes; it MUST NOT remove a referenced object. Origin tracking records for each installed artifact the origin from which it was obtained; `update` records the origin of the refreshed artifact, while `remove` and `gc` preserve the origins of surviving artifacts.
+
+=== The no-implicit-network rule
+
+Core runtime libraries — the tokenizer, the Catalog read path, the theme loader, and every artifact-loading API — MUST NOT access the network and MUST NOT write to the shared cache, the data directory, an installed library package, or a source tree. The only component permitted to access the network and write the cache is the explicit data manager (`semalume data install`, `fetch`, `update`, `remove`, and `gc`, with its companion `verify` and `list` commands).
+
+A runtime that needs an artifact that is not present MUST fail with an actionable error that names the artifact id and, when known, its version, and suggests the command to run, for example:
+
+----
+missing artifact json@1.0.0: run `semalume data install json` or `semalume data fetch <collection.json>`
+----
+
+An error MUST NOT be resolved by an implicit download. Offline operation is the default: network access is explicit, initiated by a data manager command or by the browser loader of Clause 16 acting on an explicit caller request.
+
+== Runtime and vocabulary compatibility
+
+Every consumer of distributed data MUST enforce four compatibility checks before tokenizing: schema-version compatibility of documents and artifacts, the bundle runtime compatibility range, vocabulary version equality, and completeness of the embedded dependency closure.
+
+=== Schema version compatibility
+
+`schema_version` is a 3-part `MAJOR.MINOR.PATCH` version. A schema major version is compatible when the consumer supports that major; within a major, higher minor and patch versions are backward compatible. A consumer MUST reject a document or artifact whose `schema_version` major it does not know, with a diagnostic naming the artifact or document id, its version when applicable, its `schema_version`, and the supported major versions, for example `language json 1.0.0 declares schema_version 2.0.0; supported major versions: 1`. The current schema major is `1`; the `schema_version` constants of this document are `1.0.0`.
+
+These rules apply to the distribution documents (bundle, collection, lockfile, registry index, cache index) and to the compiled artifacts they reference. A compiled artifact that has no `schema_version` field is a legacy artifact and still loads; the PARG envelope `schema_version` is `1.0.0`.
+
+=== Runtime compatibility range
+
+A bundle's `runtime_compat` range constrains the runtime engine version, the Semalume model version, for example semalume-ruby `0.1.4`. Versions are compared as 3-part versions. `min` is inclusive and `max` is exclusive; when `max` is omitted the range has no upper bound. A runtime MUST check its version against the range before loading any bundle entry. When the runtime version is outside the range it MUST reject the bundle with an actionable diagnostic naming both versions — the runtime version and the accepted range — rather than loading a partially compatible bundle:
+
+----
+bundle 1.0.0 requires runtime >= 0.1.0, < 1.0.0; this runtime is 1.0.3
+----
+
+=== Vocabulary version equality
+
+The vocabulary version is part of artifact identity: a compiled semantics package records the `vocabulary_version` it was compiled against (Clause 11); a bundle records `vocabulary_version` and the vocabulary file's `sha256`; a lockfile and a registry record `vocabulary_version`. A consumer MUST load a vocabulary whose version equals the version recorded by the document being loaded, and MUST verify the vocabulary file's byte digest against `vocabulary.sha256` when recorded. A vocabulary version mismatch MUST be reported as a hard diagnostic naming both versions, the recorded version and the loaded version; a byte-digest mismatch MUST be reported as a checksum error.
+
+=== Embedded dependency closure
+
+A language's embedded closure is part of its identity (`embedded` on a language Ref). Compatibility requires the closure to be complete and verified:
+
+* In a bundle, every embedded language id listed in each language entry's `embedded` array MUST be present as a `kind` `language` entry in the same bundle (Clause 13). A validator rejects a bundle with an incomplete closure.
+* A collection with `include_embedded` `true` (the default) MUST include the transitive closure in its resolution; with `include_embedded` `false`, the caller must supply the embedded languages, and a missing one is reported as an error naming the requiring language and the missing language id.
+* A lockfile records the closure in each language entry's `embedded`, and the resolver verifies the closure is present in the locked entries.
+* Before tokenizing, the loader resolves each closure language's packages, verifies all checksums, and passes the complete closure to the runtime; a missing embedded package is an error, never a silent partial runtime (Clause 11).
+
+== Online and browser data loading
+
+Browser-hosted editors load the same distribution documents as native runtimes, with additional rules for fetching, browser caching, and the tokenization worker boundary.
+
+=== Fetch and verification
+
+An online editor fetches `semalume.bundle.json` (or a registry `index.json` and the bundle it names) over HTTP(S), then fetches each artifact file referenced by the entries' `files` or `urls`. Fetched content is data only: a loader MUST parse it as JSON and MUST NOT execute it as code.
+
+Before any fetched document or artifact is used, the client MUST verify in the browser the bundle manifest `checksum` (canonical JSON with `checksum` removed), each artifact's `file_sha256` where recorded, the digest embedded in a content-addressed object URL, and the artifact's canonical `checksum` (and the `grammar_checksum` and `source_hash` pairing when both packages are present). Verification uses the browser's cryptographic digest facilities (for example WebCrypto `SHA-256`) and MUST produce the same results as the native runtimes. A digest mismatch MUST reject the artifact and report an error; an unverified artifact MUST NOT be passed to the tokenizer.
+
+The compatibility rules of Clause 15 (schema major, `runtime_compat`, `vocabulary_version`, and embedded closure completeness) apply identically in the browser.
+
+=== Browser caching and invalidation
+
+A browser loader MAY cache fetched distribution documents and artifact bytes in Cache Storage or IndexedDB. Caching keys MUST include the bundle identity (`bundle_version` and bundle `checksum`) so that a new bundle version or a changed bundle checksum invalidates prior entries for that bundle: on observing a new `bundle_version` or `checksum`, the loader MUST discard or replace the cached entries for the previous bundle rather than mix versions. Immutable content-addressed object URLs and objects whose `file_sha256` verifies MAY be cached persistently; the registry `index.json` and bundle manifests MUST be revalidated according to their HTTP cache headers (`no-cache` for the index, immutable for content-addressed objects, Clause 13) rather than served indefinitely from cache. Cached bytes MUST be reverified on every load, because browser storage is not a trust boundary.
+
+=== Tokenization worker boundary
+
+In a browser runtime, tokenization MUST run in a Web Worker or equivalent off-main-thread worker. The main thread fetches and verifies, or the worker verifies using the same rules, and the verified package data is passed to the worker; the worker runs the runtime and returns token streams to the main thread by structured clone or transferable messages. The worker boundary MUST NOT introduce shared mutable state between threads; the same input and verified packages MUST produce the same token stream as the native runtimes; and the worker MUST NOT perform any implicit network access, all fetching being driven by explicit loader calls.
+
+=== Offline and preloaded bundles
+
+A preloaded bundle — a bundle shipped with the editor as a read-only data directory (Clause 12), or placed in browser storage by an explicit action — MUST load without network access. The loader verifies the preloaded bundle's checksums and compatibility rules exactly as for a fetched bundle. Offline mode (a caller-declared no-network mode, or the absence of a network connection) MUST NOT trigger any fetch; a missing preloaded artifact fails with an actionable diagnostic naming the artifact and version.
+
 == Conformance
 
 The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY, and OPTIONAL in this document are to be interpreted as described in RFC 2119.
@@ -389,6 +695,24 @@ A conforming consumer MUST implement the resolution order, closure resolution, c
 === Distributor conformance
 
 A distributor MUST package the data directory without alteration and MUST NOT embed generated output inside the installed library package at run time. A distributor MAY choose bundling, a separate data package, or release assets, and MUST document which path the consumer uses to select the directory and how to set it explicitly.
+
+A distributor that publishes a bundle, collection, lockfile, or registry index MUST validate the document against its schema in `semalume/grammars/schema/`, publish the sorted ordering and checksum fields required by Clause 13, and publish immutable objects at the content-addressed URL scheme with immutable cache headers while revalidating the registry index.
+
+=== Data manifest validator conformance
+
+A conforming data manifest validator MUST validate `semalume.bundle`, `semalume.collection`, `semalume.lock`, `semalume.registry`, and `semalume.cache-index` documents against their schemas in `semalume/grammars/schema/`, checking required fields and constants, identifier patterns, `sha256:` checksum format, `kind` values, sorted ordering (`entries` by (`kind`, `id`); registry `bundles` by `bundle_version` and `artifacts` by (`kind`, `id`, `version`); unique (`kind`, `id`) entries), bundle self-containment and embedded closure completeness, `runtime_compat` range well-formedness, collection constraint grammar well-formedness and non-empty requirement lists, and lockfile pinned-entry completeness. It MUST verify the bundle manifest checksum by recomputation, MUST reject unknown schema major versions, MUST report errors and warnings distinctly, MUST exit non-zero when errors remain, and MUST NOT mutate the documents it validates.
+
+=== Resolver conformance
+
+A conforming resolver MUST implement collection resolution: alias expansion, constraint parsing (`*`, comparators `>=`, `<=`, `>`, `<`, `=`, `!=`, comma conjunction, `^`, and `~` with the exact expansions of Clause 13), highest-satisfying-version selection, `include_embedded` closure inclusion (default `true`), and deterministic output sorted by (`kind`, `id`). It MUST verify a lockfile by re-resolving and comparing exactly, reporting mismatches in the deterministic ordering of Clause 13 sorted by `kind`, `id`, then field, and naming the locked and resolved values. It MUST reject malformed constraints and unsatisfiable requirements with actionable diagnostics, and MUST NOT perform network access or write the cache.
+
+=== Cache manager conformance
+
+A conforming cache manager (the data manager) MUST resolve the cache root in the required order, use the layout of Clause 14 with content-addressed `objects/sha256/<hex>/<name>` blobs and the materialized data-directory view, perform atomic temporary-file-plus-rename writes under the `<cache>/.lock` exclusive lock, maintain a `semalume.cache-index` with required `kind`, `id`, `version`, `checksum`, `path`, and `origin` fields, verify every blob's byte digest and every artifact's canonical checksum on every load, and refuse to load a mismatched artifact. It MUST implement `install`, `fetch`, `update`, `verify`, `list`, `remove`, and `gc` with the semantics of Clause 14, keep objects still referenced by surviving artifacts, record and preserve `origin`, and MUST NOT write to the data directory, a source tree, or an installed library package.
+
+=== Online loader conformance
+
+A conforming browser loader MUST fetch distribution documents and artifacts over HTTP(S), verify the bundle manifest checksum, `file_sha256`, content-addressed URL digest, and artifact checksums in the browser before use, apply the compatibility checks of Clause 15, cache under a key including `bundle_version` and bundle `checksum` with invalidation on version or checksum change, revalidate mutable index documents per HTTP cache headers, run tokenization in a Web Worker without shared mutable state, support offline and preloaded bundles with no implicit network access, and produce token streams identical to the native runtimes.
 
 == Examples
 
@@ -469,4 +793,265 @@ A semantics package declares an embedded closure through its `embedded` array; t
 | `unknown-thing` | None | Error: unknown language
 |===
 
-The data directory, its index files, and its package contents are the complete runtime contract. A consumer that follows Clause 11 against a directory that satisfies Clause 6 does not need the source tree, the DSL compilers, or network access, and a builder that satisfies Clause 13 produces such a directory deterministically from the source tree.
+=== Bundle manifest example
+
+A small `semalume.bundle.json` carrying the `json` language and the `github` theme (with computed example digests; its `checksum` is the SHA-256 of the canonical JSON with `checksum` removed):
+
+[source,json]
+----
+{
+  "kind": "semalume.bundle",
+  "schema_version": "1.0.0",
+  "bundle_version": "1.0.0",
+  "vocabulary_version": "1.0.0",
+  "runtime_compat": { "min": "0.1.0", "max": "1.0.0" },
+  "vocabulary": {
+    "path": "vocabulary.json",
+    "sha256": "sha256:2cfa31261de78736c5b86bde0dbd9c8239dc10e35706fa1d6b04c9efac5a34a3"
+  },
+  "entries": [
+    {
+      "kind": "language",
+      "id": "json",
+      "version": "1.0.0",
+      "schema_version": "1.0.0",
+      "checksum": "sha256:862497ab570f1a87be8fbc62b4673ddf656b349afed50fd7e68461af374ad2f1",
+      "grammar_checksum": "sha256:c10b5ec147d21a8cbf35d5a4abed78a14224a40e890688889cf345d3bc190d32",
+      "source_hash": "sha256:ab301d1cb038d26b8c12df0460f54dcdcef3bf839ca549039f7dc9fef63df562",
+      "embedded": [],
+      "files": {
+        "package": "languages/json/json.package.json",
+        "grammar": "languages/json/json.parg.json",
+        "semantics": "languages/json/json.smls.json"
+      },
+      "file_sha256": {
+        "package": "sha256:2a081fb68b2ba4a4f87a47dc650d7dd3f35db79727a42ac947dfb7931a4f0f81",
+        "grammar": "sha256:bdfecf530102531b3cb2dcfc1843811ed6b90e0d4d58bcea6e75935b585ea746",
+        "semantics": "sha256:b3dfa276bf79aaae92cdfc4e66006c2dea15c0fe614ca8299d6ae30eaf14e738"
+      },
+      "urls": {
+        "package": "https://www.semalume.org/data/objects/sha256/2a081fb68b2ba4a4f87a47dc650d7dd3f35db79727a42ac947dfb7931a4f0f81/json.package.json",
+        "grammar": "https://www.semalume.org/data/objects/sha256/bdfecf530102531b3cb2dcfc1843811ed6b90e0d4d58bcea6e75935b585ea746/json.parg.json",
+        "semantics": "https://www.semalume.org/data/objects/sha256/b3dfa276bf79aaae92cdfc4e66006c2dea15c0fe614ca8299d6ae30eaf14e738/json.smls.json"
+      },
+      "provenance": {
+        "upstream": "rouge",
+        "upstream_version": "5.1.0",
+        "upstream_class": "Rouge::Lexers::JSON",
+        "license": ["MIT", "BSD-2-Clause"],
+        "pygments_notice": true
+      },
+      "license": ["MIT", "BSD-2-Clause"]
+    },
+    {
+      "kind": "theme",
+      "id": "github",
+      "version": "1.0.0",
+      "checksum": "sha256:a819308d87fc4399121d0d9abdd21464b5372f81beda454de3feacc1e66fc1ea",
+      "files": { "theme": "themes/github.smlt.json" },
+      "file_sha256": {
+        "theme": "sha256:94c17606ecc56b5906686594e9e255f8d0334406ca9287ea78ce049c21a609a5"
+      },
+      "urls": {
+        "theme": "https://www.semalume.org/data/objects/sha256/94c17606ecc56b5906686594e9e255f8d0334406ca9287ea78ce049c21a609a5/github.smlt.json"
+      },
+      "provenance": {
+        "upstream": "rouge",
+        "upstream_version": "5.1.0",
+        "license": ["MIT", "BSD-2-Clause"],
+        "pygments_notice": true
+      },
+      "license": ["MIT", "BSD-2-Clause"]
+    }
+  ],
+  "checksum": "sha256:d9494d0a1818324e7de84a19b74248b74b39cb4212928b96a1be4a2ef6f7b3d3"
+}
+----
+
+=== Collection example
+
+[source,json]
+----
+{
+  "kind": "semalume.collection",
+  "schema_version": "1.0.0",
+  "id": "metanorma-default",
+  "version": "1.0.0",
+  "title": "Metanorma default languages",
+  "description": "Default languages, theme, and formatting used for Metanorma documents.",
+  "languages": [
+    { "id": "json", "version": ">=1.0.0, <2.0.0" },
+    { "id": "rb", "version": "^1.0.0" }
+  ],
+  "themes": [
+    { "id": "github", "version": "~1.0.0" }
+  ],
+  "formatting": [
+    { "id": "json", "version": ">=1.0.0" }
+  ],
+  "aliases": { "rb": "ruby" },
+  "include_embedded": true
+}
+----
+
+The requirement `"rb"` is resolved through `aliases` to `ruby` before matching; `^1.0.0` means `>=1.0.0, <2.0.0` and `~1.0.0` means `>=1.0.0, <1.1.0`.
+
+=== Lockfile example
+
+[source,json]
+----
+{
+  "kind": "semalume.lock",
+  "schema_version": "1.0.0",
+  "collection": { "id": "metanorma-default", "version": "1.0.0" },
+  "bundle_version": "1.0.0",
+  "vocabulary_version": "1.0.0",
+  "entries": [
+    {
+      "kind": "language",
+      "id": "json",
+      "version": "1.0.0",
+      "schema_version": "1.0.0",
+      "checksum": "sha256:862497ab570f1a87be8fbc62b4673ddf656b349afed50fd7e68461af374ad2f1",
+      "grammar_checksum": "sha256:c10b5ec147d21a8cbf35d5a4abed78a14224a40e890688889cf345d3bc190d32",
+      "source_hash": "sha256:ab301d1cb038d26b8c12df0460f54dcdcef3bf839ca549039f7dc9fef63df562",
+      "embedded": []
+    },
+    {
+      "kind": "theme",
+      "id": "github",
+      "version": "1.0.0",
+      "checksum": "sha256:a819308d87fc4399121d0d9abdd21464b5372f81beda454de3feacc1e66fc1ea"
+    }
+  ]
+}
+----
+
+=== Registry index example
+
+[source,json]
+----
+{
+  "kind": "semalume.registry",
+  "schema_version": "1.0.0",
+  "registry_version": "1.0.0",
+  "vocabulary_version": "1.0.0",
+  "bundles": [
+    {
+      "bundle_version": "1.0.0",
+      "vocabulary_version": "1.0.0",
+      "runtime_compat": { "min": "0.1.0", "max": "1.0.0" },
+      "checksum": "sha256:d9494d0a1818324e7de84a19b74248b74b39cb4212928b96a1be4a2ef6f7b3d3",
+      "manifest_url": "https://www.semalume.org/data/bundles/1.0.0/semalume.bundle.json",
+      "tarball_url": "https://www.semalume.org/data/bundles/1.0.0.tar.gz",
+      "tarball_sha256": "sha256:932904bbd8814b48715ae5ed13c300c91a2e0c73cc25f612d1531c789a8767b2"
+    }
+  ],
+  "artifacts": [
+    {
+      "kind": "language",
+      "id": "json",
+      "version": "1.0.0",
+      "schema_version": "1.0.0",
+      "checksum": "sha256:862497ab570f1a87be8fbc62b4673ddf656b349afed50fd7e68461af374ad2f1",
+      "grammar_checksum": "sha256:c10b5ec147d21a8cbf35d5a4abed78a14224a40e890688889cf345d3bc190d32",
+      "source_hash": "sha256:ab301d1cb038d26b8c12df0460f54dcdcef3bf839ca549039f7dc9fef63df562",
+      "embedded": [],
+      "file_sha256": {
+        "package": "sha256:2a081fb68b2ba4a4f87a47dc650d7dd3f35db79727a42ac947dfb7931a4f0f81",
+        "grammar": "sha256:bdfecf530102531b3cb2dcfc1843811ed6b90e0d4d58bcea6e75935b585ea746",
+        "semantics": "sha256:b3dfa276bf79aaae92cdfc4e66006c2dea15c0fe614ca8299d6ae30eaf14e738"
+      },
+      "urls": {
+        "package": "https://www.semalume.org/data/objects/sha256/2a081fb68b2ba4a4f87a47dc650d7dd3f35db79727a42ac947dfb7931a4f0f81/json.package.json",
+        "grammar": "https://www.semalume.org/data/objects/sha256/bdfecf530102531b3cb2dcfc1843811ed6b90e0d4d58bcea6e75935b585ea746/json.parg.json",
+        "semantics": "https://www.semalume.org/data/objects/sha256/b3dfa276bf79aaae92cdfc4e66006c2dea15c0fe614ca8299d6ae30eaf14e738/json.smls.json"
+      },
+      "provenance": {
+        "upstream": "rouge",
+        "upstream_version": "5.1.0",
+        "upstream_class": "Rouge::Lexers::JSON",
+        "license": ["MIT", "BSD-2-Clause"],
+        "pygments_notice": true
+      },
+      "license": ["MIT", "BSD-2-Clause"]
+    }
+  ],
+  "vocabulary": {
+    "version": "1.0.0",
+    "url": "https://www.semalume.org/data/vocabulary.json",
+    "sha256": "sha256:2cfa31261de78736c5b86bde0dbd9c8239dc10e35706fa1d6b04c9efac5a34a3"
+  },
+  "licenses": { "MIT": 1, "BSD-2-Clause": 1 },
+  "provenance": [
+    {
+      "id": "json",
+      "provenance": {
+        "upstream": "rouge",
+        "upstream_version": "5.1.0",
+        "upstream_class": "Rouge::Lexers::JSON",
+        "license": ["MIT", "BSD-2-Clause"],
+        "pygments_notice": true
+      }
+    }
+  ],
+  "mirrors": ["https://mirror.semalume.org/data"]
+}
+----
+
+=== Cache index example
+
+A `semalume.cache-index` for an installed `json` language:
+
+[source,json]
+----
+{
+  "kind": "semalume.cache-index",
+  "schema_version": "1.0.0",
+  "vocabulary": {
+    "version": "1.0.0",
+    "sha256": "sha256:2cfa31261de78736c5b86bde0dbd9c8239dc10e35706fa1d6b04c9efac5a34a3"
+  },
+  "artifacts": [
+    {
+      "kind": "language",
+      "id": "json",
+      "version": "1.0.0",
+      "checksum": "sha256:862497ab570f1a87be8fbc62b4673ddf656b349afed50fd7e68461af374ad2f1",
+      "grammar_checksum": "sha256:c10b5ec147d21a8cbf35d5a4abed78a14224a40e890688889cf345d3bc190d32",
+      "source_hash": "sha256:ab301d1cb038d26b8c12df0460f54dcdcef3bf839ca549039f7dc9fef63df562",
+      "path": "languages/json",
+      "origin": "registry:https://www.semalume.org/data",
+      "files": {
+        "package": {
+          "path": "objects/sha256/2a081fb68b2ba4a4f87a47dc650d7dd3f35db79727a42ac947dfb7931a4f0f81/json.package.json",
+          "sha256": "sha256:2a081fb68b2ba4a4f87a47dc650d7dd3f35db79727a42ac947dfb7931a4f0f81"
+        },
+        "grammar": {
+          "path": "objects/sha256/bdfecf530102531b3cb2dcfc1843811ed6b90e0d4d58bcea6e75935b585ea746/json.parg.json",
+          "sha256": "sha256:bdfecf530102531b3cb2dcfc1843811ed6b90e0d4d58bcea6e75935b585ea746"
+        },
+        "semantics": {
+          "path": "objects/sha256/b3dfa276bf79aaae92cdfc4e66006c2dea15c0fe614ca8299d6ae30eaf14e738/json.smls.json",
+          "sha256": "sha256:b3dfa276bf79aaae92cdfc4e66006c2dea15c0fe614ca8299d6ae30eaf14e738"
+        }
+      }
+    }
+  ]
+}
+----
+
+=== Compatibility and missing-artifact diagnostics
+
+The following diagnostics illustrate the actionable messages required by Clauses 14 and 15. Each names the versions or identifiers involved:
+
+----
+bundle 1.0.0 requires runtime >= 0.1.0, < 1.0.0; this runtime is 1.0.3
+vocabulary version mismatch: bundle records 1.0.0 but the loaded vocabulary is 1.1.0
+language json 1.0.0 declares schema_version 2.0.0; supported major versions: 1
+bundle 1.0.0 is not self-contained: language html embeds javascript (missing from bundle entries)
+missing artifact json@1.0.0: run `semalume data install json` or `semalume data fetch <collection.json>`
+lock mismatch for language json: locked 1.0.0 (sha256:8624...), resolved 1.0.1 (sha256:9f1c...)
+----
+
+The data directory, its index files, and its package contents are the complete runtime contract. A consumer that follows Clause 11 against a directory that satisfies Clause 6 does not need the source tree, the DSL compilers, or network access, and a builder that satisfies Clause 17 produces such a directory deterministically from the source tree.
