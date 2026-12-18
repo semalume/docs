@@ -1055,3 +1055,11 @@ lock mismatch for language json: locked 1.0.0 (sha256:8624...), resolved 1.0.1 (
 ----
 
 The data directory, its index files, and its package contents are the complete runtime contract. A consumer that follows Clause 11 against a directory that satisfies Clause 6 does not need the source tree, the DSL compilers, or network access, and a builder that satisfies Clause 17 produces such a directory deterministically from the source tree.
+
+== Deterministic sealed envelopes and compile-time metadata sidecars
+
+A compiled PARG package is compiled with compile-time lint omitted (`lint: :omit`); the runtime envelope carries `schema_version` (constant `1.0.0`) and does not carry the `lint` payload. The compile-time lint metadata is written beside the artifact as `<id>.parg.meta.json` with kind `parg.lint-meta`, its schema version, the `artifact_checksum` of the envelope it describes, and the lint payload. Consumers MUST tolerate legacy artifacts that still carry `lint` inline.
+
+Producer metadata that varies with the compiler runtime version (for example `unicode_tables` and `compiler_version`) MUST be removed from the sealed envelope before its canonical checksum is computed, and the checksum recomputed. This makes artifacts and corpus checksum pins byte-reproducible across compiler runtime patch versions; a rebuild on a different Ruby version produces the same canonical checksum.
+
+Corpora pin the grammar and semantics checksums of the artifacts they were generated with. The registry workflow builds the data bundle and registry index from the language, theme, and formatting sources; the site snapshot (`public/data/`) is regenerated deterministically from a registry bundle artifact by `scripts/build-data-assets.mjs`, which validates checksums, manifests, tarballs and cross-references before emitting the versioned assets and site metadata.
