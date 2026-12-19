@@ -193,7 +193,7 @@ A runtime loads a formatting package with `FormattingModel::load` or `from_json`
 
 === Inputs and significant tokens
 
-The engine takes a `TokenStream` from the lexicon, the input text, and a `FormattingModel`. Tokens with role `whitespace` are filtered out. Each significant token records `offset`, `length`, text, role, and `blank_before`, true when the gap from the previous significant token contains at least two newline bytes. A token is a comment when its role starts with `comment`. A stream is in recovery when any token has role `invalid` or `unparsed` or any modifier `recovered`. Decisions use only token text, role class, and positions; other role names are not interpreted.
+The engine takes a `TokenStream` from the lexicon, the input text, and a `FormattingModel`. Tokens with role `whitespace`, and any token whose text consists only of whitespace characters, are filtered out as trivia (Rouge-heritage grammars classify spaces with the `text` role). Each significant token records `offset`, `length`, text, role, and `blank_before`, true when the gap from the previous significant token contains at least two newline bytes. A token is a comment when its role starts with `comment`. A stream is in recovery when any token has role `invalid` or `unparsed` or any modifier `recovered`. Decisions use only token text, role class, and positions; other role names are not interpreted.
 
 === Layout IR
 
