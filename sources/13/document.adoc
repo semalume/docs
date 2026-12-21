@@ -215,7 +215,7 @@ A validator MUST NOT write to, reformat, or rebuild the directory it validates. 
 
 == Cross-runtime replay
 
-The Semalume platform provides four runtimes: the Rust reference engine (`semalume-rs`), a Ruby/Magnus native extension (`semalume-ruby`), a Python/PyO3 extension (`semalume-python`), and a TypeScript/wasm package (`semalume-ts`). A runtime conforms to the replay contract when, given the same compiled grammar and semantics packages, the same input, and the same entry, it produces a canonical token stream byte-identical to the corpus golden.
+The Semalume platform provides four runtimes: the Rust reference engine (`semalume-rs`), a Ruby/Magnus native extension (`semalume-ruby`), a Python/PyO3 extension (`semalume-py`), and a TypeScript/wasm package (`semalume-ts`). A runtime conforms to the replay contract when, given the same compiled grammar and semantics packages, the same input, and the same entry, it produces a canonical token stream byte-identical to the corpus golden.
 
 Comparison is made over canonical JSON: objects with keys sorted, arrays in order, and compact serialization with no insignificant whitespace. The replay tool parses each runtime's output and re-serializes the token array canonically before comparing it to the canonically serialized golden token array. A runtime MUST NOT special-case a grammar, normalize away a difference, or emit a non-deterministic field in the token stream.
 
