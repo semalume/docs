@@ -95,7 +95,7 @@ metanorma site generate --agree-to-terms
 * https://github.com/semalume/semalume-rs[semalume-rs] — Rust engine
 * https://github.com/semalume/semalume-ruby[semalume-ruby] — Ruby runtime and
   model DSL compilers
-* https://github.com/semalume/semalume-python[semalume-python] — Python runtime
+* https://github.com/semalume/semalume-py[semalume-py] — Python runtime
 * https://github.com/semalume/semalume-ts[semalume-ts] — TypeScript/wasm runtime
 
 == License
