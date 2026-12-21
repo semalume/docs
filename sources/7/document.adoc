@@ -156,7 +156,7 @@ The LSP adapter publishes diagnostics on `textDocument/publishDiagnostics` after
 
 === Recovery, unparsed, and invalid-edit handling
 
-When a gap remains between accepted grammar leaves, the classifier splits it into whitespace and non-whitespace runs: whitespace takes the classification whitespace role and defaults; non-whitespace takes the `unparsed` role and defaults when the parse succeeded, and the `invalid` role with the `recovered` modifier (sorted) when the parse failed. A recovery parse emits `parse-recovery` with the parser error offset; total failure emits `parse-failed` and recovery nodes throughout. Diagnostics never alter the token stream.
+When a gap remains between accepted grammar leaves, the classifier splits it into whitespace and non-whitespace runs: whitespace takes the classification whitespace role and defaults; non-whitespace takes the `unparsed` role and defaults when the parse succeeded, and the `invalid` role with the `recovered` modifier (sorted) when the parse failed. Each non-whitespace unparsed run also emits an `unparsed-region` warning diagnostic with its start and end byte offsets (duplicate capture names across nested grammar scopes are the usual cause of uncovered spans). A recovery parse emits `parse-recovery` with the parser error offset; total failure emits `parse-failed` and recovery nodes throughout. Diagnostics never alter the token stream.
 
 An invalid edit (`TextChange` out of range, inverted, or splitting a character) is rejected with `InvalidEdit` and the document state is unchanged; this is an error, not a diagnostic. Protocol adapters converting positions to byte offsets apply the same UTF-8 boundary rules.
 
