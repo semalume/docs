@@ -87,6 +87,49 @@ bundle install
 metanorma site generate --agree-to-terms
 ----
 
+== Release verification
+
+Every GitHub release publishes the built artifacts together with
+`SHA256SUMS`, an `*.spdx.json` SBOM (when the repository dependency graph
+provides one), and a GitHub artifact attestation over the uploaded release
+files. Verify what you downloaded before installing:
+
+[source,console]
+----
+# Verify every downloaded artifact against the published checksums
+sha256sum -c SHA256SUMS
+
+# Verify the build-provenance attestation (Sigstore) for an artifact
+gh attestation verify semalume-<version>-<target>.tar.gz --repo semalume/semalume-rs
+gh attestation verify semalume-<version>-x86_64-linux.gem --repo semalume/semalume-ruby
+gh attestation verify semalume-<version>-cp312-cp312-manylinux_x86_64.whl --repo semalume/semalume-py
+gh attestation verify semalume-<version>.tgz --repo semalume/semalume-ts
+
+# Inspect the published SBOM (SPDX JSON)
+jq '.packages[].name' semalume-rs.spdx.json
+----
+
+Per-ecosystem provenance and content checks:
+
+* **npm** — `npm publish --provenance` attaches SLSA provenance; inspect the
+  provenance and integrity with `npm view semalume@<version> dist.integrity`
+  and `npm view semalume@<version> dist.attestations`.
+* **PyPI** — wheels are uploaded with PEP 740 attestations from the trusted
+  publishing workflow; the verifiable details are linked from
+  `https://pypi.org/project/semalume/<version>/#files`.
+* **RubyGems** — gems are pushed with Trusted Publishing (OIDC); verify the
+  platform gem carries the expected native extensions (`lib/semalume/3.3`,
+  `3.4`, `4.0`, `4.1`) and `data/` bundle with
+  `gem specification <gem> files | grep semalume_native`.
+* **crates.io** — the crate is published with Trusted Publishing (OIDC);
+  `cargo install semalume --version <version> --locked` and
+  `semalume-rs version` must report `<version>`.
+* **Release version checks** — run `semalume-rs version`,
+  `ruby -e 'require "semalume"; puts Semalume::VERSION'`,
+  `python -c 'import semalume; print(semalume.__version__)'`, and
+  `node -e 'console.log(require("semalume/version.js").RUNTIME_VERSION)'`
+  against the installed release.
+
 == Related repositories
 
 * https://github.com/semalume/grammars[grammars] — language definitions,
