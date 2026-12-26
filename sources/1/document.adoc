@@ -88,6 +88,8 @@ Terms defined here carry the same meaning in every Semalume specification.
 | manifest | The language identity record (`semalume.language`): id, title, aliases, filenames, MIME types, entries, artifact references with hashes, vocabulary version, capabilities, provenance, license.
 | corpus | A `semalume.corpus` record pairing inputs with expected canonical token streams and pinning grammar and semantics checksums.
 | backend | A projection to a medium: HTML and CSS, ANSI, LaTeX, PDF 1.4, DOCX (OOXML WordprocessingML), or editor semantic tokens.
+| embedded declaration | An `embed` statement in a `.smls` source delegating a selected region to a nested grammar and entry (SML 2, SML 11).
+| delegate composition | A `delegate` or `literate` declaration in a `.smls` source composing two nested grammars for a whole language; compiled as the optional `delegate` object (SML 2, SML 11).
 | flavor | A pipeline configuration selecting a base or derived theme (and optional formatting model) without changing grammars or semantics.
 |===
 
@@ -130,13 +132,14 @@ The layer contract is normative. Each layer SHALL own only its concern and SHALL
 
 === Sources are authored, packages are built
 
-Sources are human-authored DSL texts (`.parg`, `.smls`, `.slt`, `.smlf`); compiled packages are deterministic JSON derived from them. A package SHALL NOT be authored or edited; a source tree SHALL NOT contain compiled JSON. The build writes under an explicit build directory:
+Sources are human-authored DSL texts (`.parg`, `.smls`, `.smll`, `.slt`, `.smlf`); compiled packages are deterministic JSON derived from them. A package SHALL NOT be authored or edited; a source tree SHALL NOT contain compiled JSON. The build writes under an explicit build directory:
 
 [source]
 ----
 build/artifacts/
   languages/<id>/<id>.parg.json     # compiled PARG package (PN 2)
   languages/<id>/<id>.smls.json     # compiled semantics package (semalume.semantics)
+  languages/<id>/<id>.smll.json     # compiled semantic-lint package (semalume.semantic-lint), optional
   languages/<id>/<id>.package.json  # language package index (semalume.language-package)
   themes/<id>.smlt.json             # compiled theme package (semalume.theme)
   formatting/<id>.smlf.json         # compiled formatting package (semalume.formatting)
@@ -144,7 +147,7 @@ build/artifacts/
   index.json                        # theme build index (semalume.theme-build-index)
 ----
 
-Language directories hold the manifest, `.parg`/`.smls` sources, a golden corpus reference and optional intentional-difference records; theme directories hold `.slt` sources and the Rouge-token-to-role mapping; formatting directories hold `.smlf` sources. None holds compiled JSON.
+Language directories hold the manifest, `.parg`/`.smls` sources, an optional `.smll` semantic-lint source, a golden corpus reference and optional intentional-difference records; theme directories hold `.slt` sources and the Rouge-token-to-role mapping; formatting directories hold `.smlf` sources. None holds compiled JSON.
 
 The build SHALL be deterministic: the same sources, vocabulary, and compiler version SHALL produce byte-identical packages. Packages SHALL NOT contain timestamps, host paths, random identifiers, locale-dependent text, or unordered map iteration. A build SHALL write only under the explicit output directory and SHALL NOT modify source trees.
 
@@ -156,6 +159,7 @@ Every compiled package SHALL declare `kind`, `schema_version`, and a `checksum`.
 |===
 | Kind | Produced from
 | `semalume.semantics` | `.smls`
+| `semalume.semantic-lint` | `.smll` (optional)
 | `semalume.theme` | `.slt` (derived themes record `extends`)
 | `semalume.formatting` | `.smlf`
 | `semalume.language-package` | build of a language directory
@@ -173,6 +177,7 @@ PARG grammar packages carry the Parsanol PN 2 envelope and are not a Semalume pa
 | Source | Extension | Root keyword | Compiled output | Kind
 | PARG grammar | `.parg` | PARG grammar (PN 1) | `<id>.parg.json` | PARG envelope (PN 2)
 | Semantics | `.smls` | `semalume_semantics "1.0" language <id> { … }` | `<id>.smls.json` | `semalume.semantics`
+| Semantic lint (optional) | `.smll` | `semalume_semantic_lint "1.0" language <id> { … }` | `<id>.smll.json` | `semalume.semantic-lint`
 | Theme | `.slt` | `semalume_theme "<id>" { … }` (derived: `extends "<base>"`) | `<id>.smlt.json` | `semalume.theme`
 | Formatting | `.smlf` | `semalume_formatting "<id>" { … }` | `<id>.smlf.json` | `semalume.formatting`
 | Language manifest | `manifest.json` | JSON model | — | `semalume.language`

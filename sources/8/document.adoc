@@ -225,4 +225,4 @@ Backends MUST be deterministic and consume resolved styles only: HTML/CSS MUST e
 
 An editor encoder MUST use the fixed legend, type mapping, modifier bits, line-local segments, encoding lengths, relative 5-tuples, result ids, and full/range/delta semantics, and MUST emit no appearance data. Derived themes MUST differ across all backends (<<sec-parity>>), and no projection may require CSS parsing, network access, or host-specific state.
 
-Reference tests: `semalume-rs/tests/presentation.rs` (precedence and named styles, flavor parity, editor-token encodings, modifier CSS) and `themes/tools/validate_flavors.rb` (two derived themes across HTML+CSS, ANSI, presentation, LaTeX, PDF, DOCX); snapshots in `themes/dist/` and `themes/schema/theme.schema.json` complete the artifacts.
+Reference tests: `semalume-rs/tests/presentation.rs` (precedence and named styles, flavor parity, editor-token encodings, modifier CSS) and `themes/tools/validate_flavors.rb` (derived flavor themes across HTML+CSS, ANSI, presentation, LaTeX, PDF, DOCX); snapshots in `themes/dist/` and `themes/schema/theme.schema.json` complete the artifacts.

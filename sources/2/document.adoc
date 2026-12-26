@@ -28,14 +28,14 @@ The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RE
 
 This document specifies:
 
-* the lexical structure and statement syntax of `.smls` sources, including the document header, the grammar declaration, rule and path bindings, modifier clauses, embedded-language declarations, and comments;
+* the lexical structure and statement syntax of `.smls` sources, including the document header, the grammar declaration, rule and path bindings, modifier clauses, embedded-language declarations, delegate/literate composition declarations, and comments;
 * the resolution of selectors against the captures produced by the declared grammar entry, and the meaning of binding precedence;
 * the compile-time contract of a Semalume compiler: in-process compilation of the paired `.parg` source through Parsanol, verification of the grammar source hash, validation of roles and modifiers against the vocabulary, and the diagnostic codes it emits;
 * the `semalume.semantics` package envelope: required and optional fields, defaults, normalization and deterministic ordering of bindings and embedded declarations, canonical form, checksum, and source hash;
 * the pairing contract between a semantics package and a compiled PARG grammar package;
 * the `compile`, `lint`, and `validate` operations of the Semalume command line, and conformance classes.
 
-This document does not specify the PARG grammar language or the PARG artifact format. Those are defined by Parsanol Specification PN 1 (PARG — The Parsanol grammar language) and Parsanol Specification PN 2 (The PARG artifact format); testing and rule documentation by PN 5; the capture schema format by PN 6; and the conformance corpus protocol by PN 7. A `.smls` source references a `.parg` grammar source, never a compiled `.parg.json` package. This document does not restate the JSON and XML serialization mappings of models; those are defined by LutaML RS 3001 (Language), RS 3006 (XML Namespaces), and RS 3010 (LML declarations). It also does not specify the vocabulary entries (SML 5), the stream models (SML 6, SML 7), theme resolution (SML 3, SML 8), the protocol surfaces (SML 10), or the runtime semantics of embedded languages (SML 11); embedded declarations are specified here only as a syntax and package field.
+This document does not specify the PARG grammar language or the PARG artifact format. Those are defined by Parsanol Specification PN 1 (PARG — The Parsanol grammar language) and Parsanol Specification PN 2 (The PARG artifact format); testing and rule documentation by PN 5; the capture schema format by PN 6; and the conformance corpus protocol by PN 7. A `.smls` source references a `.parg` grammar source, never a compiled `.parg.json` package. This document does not restate the JSON and XML serialization mappings of models; those are defined by LutaML RS 3001 (Language), RS 3006 (XML Namespaces), and RS 3010 (LML declarations). It also does not specify the vocabulary entries (SML 5), the stream models (SML 6, SML 7), theme resolution (SML 3, SML 8), the protocol surfaces (SML 10), or the runtime semantics of embedded languages (SML 11); embedded declarations and delegate/literate composition declarations are specified here only as syntax and package fields.
 
 == Normative references
 
@@ -76,6 +76,8 @@ References to `.parg` sources and PARG artifacts are exclusively PN 1 and PN 2; 
 | vocabulary | The versioned role and modifier artifact (`semalume.vocabulary`); the shared contract between semantics, themes, and runtimes.
 | default | A fallback role or modifier set applied when no binding matches or when a region is unparsed, invalid, or whitespace. The set is carried in the package `defaults` object.
 | embedded declaration | An `embed` statement delegating a selector region to a nested grammar and entry. Interpreted at runtime as specified by SML 11.
+| delegate composition | A `delegate` statement composing two nested languages as a Pygments-style `DelegatingLexer`: a root grammar and a language grammar selected by a `needle` role. Interpreted at runtime as specified by SML 11.
+| literate composition | A `literate` statement composing a base grammar and a TeX grammar under a `style` (`auto`, `bird`, or `latex`). Interpreted at runtime as specified by SML 11.
 | entry | A named start rule of a compiled grammar package.
 | language identifier | A string matching `^[a-z][a-z0-9_]*$`. It names the language and the source file `<language>.smls`.
 | compile diagnostic | A structured record with severity, code, message, file, line, and column.
@@ -92,7 +94,7 @@ A `.smls` source SHALL be UTF-8 text. It is line-oriented: each non-empty line, 
 
 A `#` character begins a line comment when it occurs outside a quoted string. The comment runs to the end of the line and is discarded before the line is classified. Inside a quoted string, `#` is an ordinary character. A backslash MAY escape the following character inside a quoted string; in particular `\"` escapes a double quote and `\\` escapes a backslash. A quoted string MUST begin and end on the same line.
 
-Keywords are case-sensitive: `semalume_semantics`, `language`, `grammar`, `entry`, `rule`, `path`, `scope`, `modifier`, `embed`, `with`, and `max_depth`. A selector, role, or modifier token consists of ASCII letters, digits, and underscores, and a selector or role MAY additionally contain dots. Connective words, identifiers, and literal punctuation are separated by ASCII whitespace. Tabs are treated as whitespace. Blank lines are ignored. A `{` line inside the body is not allowed: brace groups are not part of the grammar and are rejected.
+Keywords are case-sensitive: `semalume_semantics`, `language`, `grammar`, `entry`, `rule`, `path`, `scope`, `modifier`, `embed`, `with`, `max_depth`, `delegate`, `root`, `literate`, `base`, `tex`, `needle`, and `style`. A selector, role, or modifier token consists of ASCII letters, digits, and underscores, and a selector or role MAY additionally contain dots. Connective words, identifiers, and literal punctuation are separated by ASCII whitespace. Tabs are treated as whitespace. Blank lines are ignored. A `{` line inside the body is not allowed: brace groups are not part of the grammar and are rejected.
 
 === Document header
 
@@ -157,7 +159,52 @@ The nested grammar source is compiled in-process via Parsanol (PN 1, PN 2), and 
 | Rule binding | `rule <capture> -> scope <role> [modifier …]` | Zero or more
 | Path binding | `path <a>.<b>… -> scope <role> [modifier …]` | Zero or more
 | Embedded declaration | `embed <selector> with grammar "<path>" entry "<entry>" [max_depth <N>]` | Zero or more
+| Delegate composition | `delegate root "<root.parg>" entry "<entry>" language "<language.parg>" entry "<entry>" [needle "<role>"]` | At most one delegate or literate declaration in total
+| Literate composition | `literate base "<base.parg>" entry "<entry>" tex "<tex.parg>" entry "<entry>" [style "<style>"]` | At most one delegate or literate declaration in total
 |===
+
+=== Delegate and literate composition declarations
+
+A delegate or literate declaration composes two nested grammars for a whole
+language rather than a selected region. Two statements are defined:
+
+[source]
+----
+delegate root "<root.parg>" entry "<root-entry>" language "<language.parg>" entry "<language-entry>" [needle "<role>"]
+literate base "<base.parg>" entry "<base-entry>" tex "<tex.parg>" entry "<tex-entry>" [style "auto"|"bird"|"latex"]
+----
+
+The `delegate` statement declares a `delegating` composition: `root` names the
+grammar that tokenizes the buffered text and `language` names the grammar that
+tokenizes the full input and selects text for the root by role; `needle` names
+the role (a non-empty string) whose tokens are buffered for the root grammar and
+defaults to `"other"`. The `literate` statement declares a `literate`
+composition: `base` names the grammar that tokenizes code fragments and `tex`
+names the grammar that tokenizes TeX fragments; `style` is one of `"auto"`,
+`"bird"`, or `"latex"` and defaults to `"auto"`.
+
+At most one delegate or literate declaration is permitted in a source, counting
+both forms together; a second declaration is rejected with `duplicate-delegate`.
+Each grammar path names a `.parg` source resolved relative to the directory of
+the declaring source; a reference ending in `.json` is rejected with
+`grammar-source-json`. Each nested grammar source is compiled in-process through
+Parsanol and its source hash verified: a compile failure or hash mismatch is
+`delegate-grammar`, and a missing entry is `unknown-delegate-entry`. The nested
+language identifier is derived from each grammar path by the same rule as
+embedded declarations and must match `^[a-z][a-z0-9_]*$`; otherwise the compiler
+reports `invalid-delegate-language`. An empty `needle` is rejected with
+`invalid-delegate-needle`; a `style` outside the allowed set is rejected with
+`invalid-delegate-style`. A delegate statement names no selector and is not
+validated against host captures; it may appear alongside `embed` declarations.
+The runtime meaning is specified by SML 11.
+
+[source]
+----
+semalume_semantics "1.0" language html_mako {
+  grammar "html_mako.parg" entry "main"
+  delegate root "../html_pygments/html_pygments.parg" entry "main" language "../mako/mako.parg" entry "main" needle "other"
+}
+----
 
 == Compilation
 
@@ -169,7 +216,7 @@ A conforming compiler SHALL perform the following steps in order, collecting dia
 . Check for duplicate bindings (`duplicate-binding`).
 . If any error was collected, stop; no package is produced.
 . If the source basename differs from `<language>.smls`, record the warning `source-name-mismatch`.
-. Validate the document against the vocabulary, the compiled grammar, and the nested grammar sources: role and modifier membership, selector resolution, and embedded declarations.
+. Validate the document against the vocabulary, the compiled grammar, and the nested grammar sources: role and modifier membership, selector resolution, embedded declarations, and delegate/literate composition declarations.
 . If no error was collected, build the package envelope, normalize and order its arrays, compute the checksum, and write canonical JSON to the output path. The default output path replaces the `.smls` suffix of the source with `.smls.json`.
 
 Compilation SHALL be deterministic and offline: it reads only the source, the grammar sources it references, the nested grammar sources referenced by embedded declarations, and the vocabulary. It SHALL NOT read timestamps, the current working directory, environment-specific data, or random values into the package. Given identical source bytes, vocabulary content, grammar source bytes, and compiler identity, the canonical envelope MUST be identical, and the checksum MUST be identical.
@@ -212,7 +259,7 @@ A compile diagnostic has a severity (`error` or `warning`), a stable code, a mes
 | `invalid-depth` | error | An embedded declaration has `max_depth` less than 1.
 | `duplicate-binding` | error | Two bindings have the same `(kind, selector)` pair.
 | `source-name-mismatch` | warning | The source basename is not `<language>.smls`.
-| `grammar-source-json` | error | A grammar or embedded grammar reference names a compiled JSON package.
+| `grammar-source-json` | error | A grammar, embedded grammar, or delegate/literate grammar reference names a compiled JSON package.
 | `grammar-source` | error | The grammar source is missing, cannot be compiled, or its source hash does not verify.
 | `unknown-entry` | error | The declared entry is not present in the compiled grammar.
 | `unknown-role` | error | A binding role is not in the vocabulary.
@@ -223,6 +270,12 @@ A compile diagnostic has a severity (`error` or `warning`), a stable code, a mes
 | `embedded-grammar` | error | An embedded grammar source cannot be compiled or its source hash does not verify.
 | `unknown-embedded-entry` | error | An embedded declaration names an entry absent from the nested grammar.
 | `invalid-embedded-language` | error | The identifier derived from the embedded grammar path does not match the language identifier pattern.
+| `duplicate-delegate` | error | A second delegate or literate declaration appears in the source.
+| `invalid-delegate-needle` | error | A delegate declaration's `needle` is empty.
+| `invalid-delegate-style` | error | A literate declaration's `style` is not `auto`, `bird`, or `latex`.
+| `delegate-grammar` | error | A delegate or literate grammar source cannot be compiled or its source hash does not verify.
+| `unknown-delegate-entry` | error | A delegate or literate grammar has no entry with the declared name.
+| `invalid-delegate-language` | error | The identifier derived from a delegate or literate grammar path does not match the language identifier pattern.
 |===
 
 A validator that re-checks an already compiled package reports the codes in the same table for content conditions it can observe, and uses the additional codes of clause "Lint, compile, and validate": `wrong-kind`, `unsupported-schema`, `checksum-mismatch`, `vocabulary-version`, `grammar-checksum-mismatch`, `grammar-source-hash-mismatch`, `source-hash-mismatch`, `source-missing`, `missing-artifact`, `invalid-json`, and `grammar-artifact`.
@@ -247,6 +300,7 @@ A semantics package is a JSON object conforming to the `semantics-package` schem
 | `defaults` | object | Fallback roles and modifier set (clause "Defaults"). | Yes
 | `bindings` | array | Normalized bindings (clause "Bindings array"). | Yes
 | `embedded` | array | Normalized embedded declarations (clause "Embedded array"). | No (emitted as `[]`)
+| `delegate` | object | Optional delegate or literate composition object (clause "Delegate object"). | No
 | `diagnostics` | array | Reserved for diagnostics embedded in the package; a successfully compiled package carries an empty array. | No
 | `tests` | array | Reserved for in-package tests; the reference compiler does not emit it. | No
 | `checksum` | `sha256:` digest | Canonical checksum over the envelope excluding this member. | Yes
@@ -315,6 +369,41 @@ Each element of `embedded` is an object with the following members; no other mem
 |===
 
 The `embedded` array MUST be sorted ascending by `selector`. The runtime semantics of these fields — how delegation replaces the outer token, how the nested stream is attributed to `language`, how `max_depth` and cycle guards are enforced, and the diagnostics emitted — are specified by SML 11.
+
+=== Delegate object
+
+The optional `delegate` member records a delegate or literate composition. It is
+absent when no delegate or literate declaration is present, and its `kind` is
+`delegating` or `literate`.
+
+A `delegating` object contains exactly:
+
+[cols="1,1,3",options="header"]
+|===
+| Field | Type | Meaning
+| `kind` | const `delegating` | Delegating composition discriminator.
+| `root` | object `{language, entry}` | Grammar tokenizing buffered text, and the entry to use.
+| `language` | object `{language, entry}` | Grammar tokenizing the full input, and the entry to use.
+| `needle` | non-empty string | Role whose tokens are buffered for the root grammar; default `"other"`.
+|===
+
+A `literate` object contains exactly:
+
+[cols="1,1,3",options="header"]
+|===
+| Field | Type | Meaning
+| `kind` | const `literate` | Literate composition discriminator.
+| `base` | object `{language, entry}` | Grammar tokenizing code fragments, and the entry to use.
+| `tex` | object `{language, entry}` | Grammar tokenizing TeX fragments, and the entry to use.
+| `style` | `auto`, `bird`, or `latex` | Literate splitting style; default `"auto"`.
+|===
+
+The `language` value in each reference is the nested language identifier derived
+from the grammar path; the grammar path is a compile-time reference and is not
+present in the compiled package. Delegate references are dependencies of the
+language: they participate in the language's dependency closure and must be
+loaded alongside the host packages (SML 9, SML 11). The runtime meaning of the
+composition is specified by SML 11.
 
 === Canonical form and checksum
 

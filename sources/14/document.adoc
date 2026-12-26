@@ -12,7 +12,7 @@
 :local-cache-only:
 
 .Foreword
-This document is part of the Semalume specifications series that defines the model-driven syntax-highlighting platform. It specifies the provenance records that Semalume language definitions and themes must carry for their upstream sources, the license and notice obligations attached to Rouge and Pygments material, the immutable chain from DSL source to compiled package to corpus and consumer, the review and governance discipline for language and theme changes, and the release, versioning, and deprecation policy for Semalume packages. PARG grammar sources and compiled PARG artifacts are specified by Parsanol PN 1 and PN 2; model declarations and serialization are specified by LutaML RS 3001, RS 3006, and RS 3010. Those specifications are cited rather than restated.
+This document is part of the Semalume specifications series that defines the model-driven syntax highlighting platform. It specifies the provenance records that Semalume language definitions and themes must carry for their upstream sources, the license and notice obligations attached to Rouge and Pygments material, the immutable chain from DSL source to compiled package to corpus and consumer, the review and governance discipline for language and theme changes, and the release, versioning, and deprecation policy for Semalume packages. PARG grammar sources and compiled PARG artifacts are specified by Parsanol PN 1 and PN 2; model declarations and serialization are specified by LutaML RS 3001, RS 3006, and RS 3010. Those specifications are cited rather than restated.
 
 == Introduction
 
@@ -29,6 +29,7 @@ This document specifies:
 * the immutable source-to-artifact checksum chain, source hashes, compiled checksums, corpus pins, package indexes, rebuild determinism, and verification procedures;
 * governance and review requirements for language and theme contributions, source-of-truth discipline, the treatment of intentional differences, and the porting ledger's terminal statuses;
 * versioning, release workflow, immutability, deprecation, and release-gate requirements, including downstream integration checks and positive content assertions;
+* published package names and install commands for the four runtimes, and the compatibility rules for runtime versions, artifact schemas, and the vocabulary;
 * auditability and conformance obligations that close the supply chain from DSL source to consumer.
 
 This document does not specify:
@@ -265,7 +266,53 @@ Version identity appears in several distinct fields, and each has a scope:
 | Language version | The manifest `version`, pattern `major.minor.patch`; breaking changes bump the major component
 | Artifact checksum | `sha256:` digest of the compiled package; identifies an immutable artifact
 | Upstream pin | `upstream_version` and `upstream_checksum`; the pinned upstream release and archive digest
+| Runtime package | Semantic version (`MAJOR.MINOR.PATCH`) of a published `semalume` package; independent per runtime
 |===
+
+Compatibility is tracked separately for each surface:
+
+[cols="2,3,3",options="header"]
+|===
+| Surface | Identifier | Compatibility rule
+| Runtime package | Package version (`MAJOR.MINOR.PATCH`) | Semantic versioning, independent per runtime; a bundle's `runtime_compat` range (inclusive `min`, exclusive `max`) gates whether a runtime accepts the bundle (SML 9)
+| Artifact and document schema | `schema_version` (`MAJOR.MINOR.PATCH`) | A consumer accepts a schema major it supports; higher minor and patch within a major are backward compatible; an unknown major is rejected (SML 9)
+| Vocabulary | `vocabulary_version` | Exact equality with the loaded vocabulary; additive roles or modifiers increment minor, while removals, renames, or parent-chain changes increment major (SML 5)
+| Compiled artifact | `checksum` | Content identity; any byte change produces a new checksum and a new version
+| DSL generation | Quoted version in the root statement (`"1.0"`) | Names the DSL generation; independent of package and schema versions
+| Specification series | Edition and document revision date | A new edition is required for a normative change that breaks earlier conformance claims
+|===
+
+=== Published packages, names, and versioning cadence
+
+The four runtime lines publish under one package name, `semalume`, on their
+ecosystem registries:
+
+[cols="2,2,3",options="header"]
+|===
+| Ecosystem | Registry package | Install command
+| Rust | `semalume` on crates.io | `cargo add semalume` (library); `cargo install semalume` (CLI)
+| Ruby | `semalume` on RubyGems | `gem install semalume`
+| Python | `semalume` on PyPI | `pip install semalume`
+| TypeScript/wasm | `semalume` on npm | `npm install semalume`
+|===
+
+These names are the only supported install names; a quickstart or integration
+that names another package is wrong. Each runtime line is versioned independently
+with semantic versioning (`MAJOR.MINOR.PATCH`), and the four versions are not
+required to match. Releases are produced on demand through each repository's
+release workflow from an explicit owner-supplied version; there is no fixed
+calendar cadence. Before a runtime reaches 1.0.0, minor releases MAY contain
+backward-incompatible changes and MUST carry migration notes; from 1.0.0 onward
+an incompatible change MUST bump the major version.
+
+Version strings in examples, registry descriptions, and receipts are illustrative
+unless taken from the artifact or package being described. The authoritative
+runtime version is the value reported by the runtime itself (`semalume version`,
+`semalume-rs version`, `Semalume::VERSION`, `semalume.__version__`, or
+`RUNTIME_VERSION`); documentation MUST NOT assert a runtime or source version
+that is not derivable from published artifact metadata or the runtime's own
+version API. Registry metadata prose that describes superseded formats is a
+defect to fix at the registry, not a source of version identity.
 
 Additive language features, role refinements, or theme additions may be minor or patch changes under the project's versioning practice, but still require updated checksums, regenerated corpora, and runtime parity tests. Renaming a public rule, role, capture, entry, or artifact kind, changing an artifact schema, or changing token boundaries is a breaking change: it requires a major version bump, migration notes, updated classification rules and themes, and refreshed conformance corpora. Version numbers, release timing, and release versions are owner decisions; contributors and automation propose changes and prepare pull requests but MUST NOT choose or publish a release version unilaterally.
 

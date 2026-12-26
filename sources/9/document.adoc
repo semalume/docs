@@ -12,7 +12,7 @@
 :local-cache-only:
 
 .Foreword
-This document is part of the Semalume specifications series that defines the model-driven syntax-highlighting platform. It specifies how Semalume language definitions, themes, and formatting models are authored as model DSL source trees, how those sources are compiled into deterministic build outputs under a central data directory, what the language manifest and language package index record, how canonical JSON and checksum conventions bind a source to its artifact, and what a consumer of a Semalume data directory may rely upon. The PARG grammar language and compiled PARG artifacts are specified by Parsanol PN 1 and PN 2, and model declarations with their JSON and XML serializations are specified by LutaML RS 3001, RS 3006, and RS 3010; those specifications are cited rather than restated.
+This document is part of the Semalume specifications series that defines the model-driven syntax highlighting platform. It specifies how Semalume language definitions, themes, and formatting models are authored as model DSL source trees, how those sources are compiled into deterministic build outputs under a central data directory, what the language manifest and language package index record, how canonical JSON and checksum conventions bind a source to its artifact, and what a consumer of a Semalume data directory may rely upon. The PARG grammar language and compiled PARG artifacts are specified by Parsanol PN 1 and PN 2, and model declarations with their JSON and XML serializations are specified by LutaML RS 3001, RS 3006, and RS 3010; those specifications are cited rather than restated.
 
 == Introduction
 
@@ -78,7 +78,7 @@ For undated references, the latest edition of the referenced document applies. F
 
 For the purposes of this document, the following terms and definitions apply.
 
-authoring source:: A DSL source file that a person authors: `.parg`, `.smls`, `.slt`, or `.smlf`. Authoring sources are the source of truth for a package.
+authoring source:: A DSL source file that a person authors: `.parg`, `.smls`, `.smll`, `.slt`, or `.smlf`. Authoring sources are the source of truth for a package.
 
 compiled package:: A JSON build output produced from an authoring source by the builder, identified by its `kind` and `schema_version`. Compiled packages are never authored and never hand-edited.
 
@@ -98,7 +98,7 @@ artifact checksum:: The `sha256:`-prefixed digest of a compiled package's canoni
 
 source file hash:: The SHA-256 digest of an authoring source file's raw bytes, recorded as `source_file_hash` in the language package index.
 
-embedded closure:: The transitive set of languages referenced by the `embedded` declarations of a compiled semantics package, resolved from sibling language packages so that a runtime can tokenize inner languages.
+embedded closure:: The transitive set of languages referenced by the `embedded` declarations and the optional `delegate`/`literate` composition references of a compiled semantics package (SML 11), resolved from sibling language packages so that a runtime can tokenize inner languages.
 
 catalog:: A consumer-side resolver over a data directory that resolves languages by identifier, alias, filename, or MIME type, loads embedded closures, caches runtimes, and renders scoped theme CSS.
 
@@ -128,6 +128,7 @@ A Semalume language source directory (`grammars/languages/<id>/`) holds only aut
 
 * `<id>.parg` — the PARG grammar source, compiled in-process by Parsanol;
 * `<id>.smls` — the Semalume semantics source, whose root statement is `semalume_semantics "1.0" language <id> { ... }`;
+* `<id>.smll` — the optional declarative semantic-lint source, whose root statement is `semalume_semantic_lint "1.0" language <id> { ... }`;
 * `manifest.json` — the language manifest described in Clause 9;
 * `corpus/cases.json` and `corpus/corpus.json` — the input fixtures and the byte-covering golden token streams (SML 13);
 * `intentional-differences.json` — documented semantic deviations from the upstream reference when any exist.
@@ -139,11 +140,12 @@ The theme source directory (`themes/themes/`) holds `.slt` theme sources whose r
 | Extension | Authoring role | Compiled output | Package kind
 | `.parg` | PARG grammar source | `<id>.parg.json` | PARG envelope (PN 2)
 | `.smls` | Semalume semantics source | `<id>.smls.json` | `semalume.semantics`
+| `.smll` | Semantic-lint source (optional) | `<id>.smll.json` | `semalume.semantic-lint`
 | `.slt` | Theme source | `<id>.smlt.json` | `semalume.theme`
 | `.smlf` | Formatting source | `<id>.smlf.json` | `semalume.formatting`
 |===
 
-The compiled outputs in the table are produced by the builder and are not part of any source tree. A language source directory MUST NOT contain compiled JSON packages or retired source or artifact files. The validator rejects stray files matching the compiled and retired extensions, including `*.parg.json`, `*.smlc`, `*.smlt`, `*.smla`, `*.smlf`, `*.semalume`, and `*.semalume.json`, when found in a language source directory.
+The compiled outputs in the table are produced by the builder and are not part of any source tree. A language source directory MUST NOT contain compiled JSON packages or retired source or artifact files. The validator rejects stray files matching the compiled and retired extensions, including `*.parg.json`, `*.smll.json`, `*.smlc`, `*.smlt`, `*.smla`, `*.smlf`, `*.semalume`, and `*.semalume.json`, when found in a language source directory. The optional `.smll` source is compiled by the semantic-lint compiler (`grammars/tools/compile_semantic_lint.rb`) into `<id>.smll.json` (`kind` `semalume.semantic-lint`, schema `semantic-lint.schema.json`).
 
 The DSL source language stays authoritative for the shape of the compiled package. A semantics source references the `.parg` grammar source and never a compiled `.parg.json`; the compiler resolves and compiles the PARG source itself and records the pairing. A semantics source that names a compiled JSON grammar is a compile error (`grammar-source-json`), as is a source file whose basename does not match the declared language (reported as a warning when the basename differs from `<language>.smls`).
 
@@ -158,6 +160,7 @@ The builder writes compiled packages under a central data directory. Relative to
 | Path under the data directory | Content
 | `languages/<id>/<id>.parg.json` | Compiled PARG artifact per Parsanol PN 2, sealed with checksum and byte checksum
 | `languages/<id>/<id>.smls.json` | Compiled semantics package, `kind` `semalume.semantics`
+| `languages/<id>/<id>.smll.json` | Compiled semantic-lint package, `kind` `semalume.semantic-lint` (present when `manifest.artifacts.semantic_lint` is declared)
 | `languages/<id>/<id>.package.json` | Language package index, `kind` `semalume.language-package`
 | `themes/<id>.smlt.json` | Compiled theme package, `kind` `semalume.theme`, including resolved selectors for derived themes
 | `formatting/<id>.smlf.json` | Compiled formatting package, `kind` `semalume.formatting`
@@ -222,7 +225,7 @@ The remaining compiler commands are:
 | Command | Purpose
 | `semalume compile <source> [--vocabulary PATH] [-o PATH]` | Compile one `.smls`, `.slt`, or `.smlf` source into a JSON package; `.smls` compilation requires a vocabulary
 | `semalume lint <source> [--vocabulary PATH] [--strict]` | Compile a DSL source without writing output; exit failure on errors, and on warnings when `--strict` is given
-| `semalume validate <package.json> [--vocabulary PATH]` | Validate a compiled package: kind, schema version, checksum, vocabulary and grammar pairing for `.smls.json`; kind, schema version and checksum for `.smlt.json` and `.smlf.json`
+| `semalume validate <package.json>` or `semalume validate <language-dir>` `[--vocabulary PATH]` | Validate a compiled package or a language directory: kind, schema version, checksum, vocabulary and grammar pairing for `.smls.json`; kind, schema version and checksum for `.smlt.json` and `.smlf.json`; manifest, source hashes, and build pairing for a language directory (SML 13)
 | `semalume version` | Print the compiler version
 |===
 
@@ -285,7 +288,7 @@ The manifest JSON schema (`schema/language-manifest.schema.json`) defines a clos
 | `tags` | Array of strings, optional | Classification tags
 |===
 
-The `artifacts` object has exactly two required members, `grammar` and `semantics`. Each is a source reference object with a required `path` and an optional `source_hash` of the form `sha256:` followed by 64 lowercase hexadecimal digits. The `path` names the DSL source relative to the language directory: a `.parg` file for `grammar` and a `.smls` file for `semantics`. The manifest references DSL sources only. It MUST NOT carry compiled artifact paths, artifact checksums, or retired keys such as `artifacts.classification`; those belong to the build outputs and the language package index, not to the authored manifest.
+The `artifacts` object has two required members, `grammar` and `semantics`, and one optional member, `semantic_lint`. Each member is a source reference object with a required `path` and a `source_hash` of the form `sha256:` followed by 64 lowercase hexadecimal digits; the schema makes `source_hash` optional, while the language validator reports a missing or stale `source_hash` as an error for a referenced source that exists. The `path` names the DSL source relative to the language directory: a `.parg` file for `grammar`, a `.smls` file for `semantics`, and, when present, a `.smll` file for `semantic_lint`. The manifest references DSL sources only. It MUST NOT carry compiled artifact paths, artifact checksums, or retired keys such as `artifacts.classification`; those belong to the build outputs and the language package index, not to the authored manifest.
 
 `entries` is a non-empty array. Each entry object has required `name` and `grammar_entry`, plus an optional `description`. The `grammar_entry` MUST name an entry defined by the paired PARG grammar; the `name` is the caller-visible entry name. `default_entry`, when present, MUST name the `name` of one of the declared entries.
 
@@ -293,7 +296,7 @@ The `artifacts` object has exactly two required members, `grammar` and `semantic
 
 The `provenance` object defined by the schema requires `upstream`, `upstream_version`, `upstream_class`, and `license`; it permits `upstream_checksum`, `upstream_file`, `attribution`, `pygments_notice` (boolean), `ported_by`, `ported_at`, and `deviations` (array of strings). Registry manifests in the current tree additionally record `upstream_tag`, the upstream lookup key consumed by the Rouge parity comparator (SML 13). Because the schema closes the provenance object, introducing a field such as `upstream_tag` requires a schema revision; a validator MUST report unknown provenance fields rather than silently accept them. Provenance policy, notice preservation, and attribution wording are specified in SML 14.
 
-A language manifest is valid only when the validator can confirm all of the following: the required fields are present; `kind` and `schema_version` match their constants; `id` matches the identifier pattern; `service_model.capabilities.highlighting` is present; the required provenance fields are non-empty; `pygments_notice` is recorded; each `artifacts` source reference names a `.parg` or `.smls` source that exists in the language directory; and each declared `source_hash` equals the SHA-256 digest of that source file. If a compiled package pair is present in the build directory, the validator additionally checks that the compiled semantics package declares `kind` `semalume.semantics`, carries the same language identifier, pairs with the compiled grammar's checksum and source hash, records the `<id>.smls` source file and its hash, and that the language package index file exists. A missing compiled package pair is reported as a warning, not an error, because the data directory is a separate build output.
+A language manifest is valid only when the validator can confirm all of the following: the required fields are present; `kind` and `schema_version` match their constants; `id` matches the identifier pattern; `service_model.capabilities.highlighting` is present; the required provenance fields are non-empty; `pygments_notice` is recorded; each `artifacts` source reference names a `.parg`, `.smls`, or (for `semantic_lint`) `.smll` source that exists in the language directory; and each declared `source_hash` equals the SHA-256 digest of that source file. If a compiled package pair is present in the build directory, the validator additionally checks that the compiled semantics package declares `kind` `semalume.semantics`, carries the same language identifier, pairs with the compiled grammar's checksum and source hash, records the `<id>.smls` source file and its hash, and that the language package index file exists. When `artifacts.semantic_lint` is declared, the validator checks the compiled `<id>.smll.json` against it; a compiled semantic-lint package without a declared `artifacts.semantic_lint` is a warning. A missing compiled package pair is reported as a warning, not an error, because the data directory is a separate build output.
 
 == Canonical JSON and checksum conventions
 
@@ -346,7 +349,7 @@ A token that matches none of these resolves to no language; the consumer MUST re
 
 Loading a language reads its package index from `languages/<id>/<id>.package.json`, then reads `<id>.parg.json` and `<id>.smls.json` from the same directory. The consumer MUST verify the package checksums against the checksums recorded in the package index or build index and MUST reject a package whose checksum or pairing does not match.
 
-When a compiled semantics package declares `embedded` entries — each with `selector`, `selector_kind`, `language`, `entry`, and optional `max_depth` — the consumer MUST resolve the embedded closure before building the runtime. Closure resolution reads the sibling packages `languages/<nested>/<nested>.parg.json` and `languages/<nested>/<nested>.smls.json` for each referenced language and recurses into that language's own embedded declarations. Resolution MUST terminate on cycles, MUST NOT include a language twice, and MUST report a missing embedded package rather than silently delegating to a partial runtime. The resolved closure is passed to the runtime together with the outer grammar and semantics packages.
+When a compiled semantics package declares `embedded` entries — each with `selector`, `selector_kind`, `language`, `entry`, and optional `max_depth` — or a `delegate` composition object (`delegating` with `root` and `language`; `literate` with `base` and `tex`), the consumer MUST resolve the dependency closure before building the runtime. Closure resolution reads the sibling packages `languages/<nested>/<nested>.parg.json` and `languages/<nested>/<nested>.smls.json` for each referenced language and recurses into that language's own embedded declarations and `delegate` composition. Resolution MUST terminate on cycles, MUST NOT include a language twice, and MUST report a missing embedded package rather than silently delegating to a partial runtime. The resolved closure is passed to the runtime together with the outer grammar and semantics packages.
 
 A consumer MUST NOT compile DSL sources in a production loading path. The data directory holds build outputs; the consumer reads and verifies them. Runtimes MAY cache loaded, verified packages in memory keyed by content checksum or language identifier. A cached runtime MUST NOT alter observable results, and a cache entry MUST be invalidated when the content checksum changes.
 
@@ -383,7 +386,7 @@ The bundle, collection, lockfile, and registry formats of Clause 13 formalize th
 
 == Data distribution formats
 
-Data distribution and caching use five JSON documents, each validatable against a JSON Schema in `semalume/grammars/schema/` (`bundle.schema.json`, `collection.schema.json`, `lockfile.schema.json`, `registry.schema.json`, and `cache-index.schema.json`) and each serialized with the canonical JSON rules of Clause 10. Checksums are `sha256:` followed by 64 lowercase hexadecimal digits. Where a distribution document is declared in LML, its declaration and JSON and XML serialization follow LutaML RS 3001, RS 3006, and RS 3010 and are not restated here.
+Data distribution and caching use five JSON documents, each validatable against a JSON Schema in `grammars/schema/` (`bundle.schema.json`, `collection.schema.json`, `lockfile.schema.json`, `registry.schema.json`, and `cache-index.schema.json`) and each serialized with the canonical JSON rules of Clause 10. Checksums are `sha256:` followed by 64 lowercase hexadecimal digits. Where a distribution document is declared in LML, its declaration and JSON and XML serialization follow LutaML RS 3001, RS 3006, and RS 3010 and are not restated here.
 
 The manifest checksum rule of Clause 10 applies to every distribution document whose schema defines a `checksum` field (at present `semalume.bundle`): the `checksum` is the `sha256:` digest of the canonical JSON of the document with its `checksum` field removed, and a reader MUST recompute it and reject a document whose checksum does not match.
 
@@ -409,7 +412,7 @@ An artifact reference (Ref) is the shared object shape used by bundles, lockfile
 | `license` | optional | License identifier or array of license identifiers
 |===
 
-A language reference MUST carry `schema_version`, `grammar_checksum`, `source_hash`, and `embedded`. A theme or formatting reference MUST NOT carry `grammar_checksum`, `source_hash`, or `embedded`. The `embedded` array MUST be the transitive embedded closure computed from the compiled semantics package's `embedded` declarations (Clause 11), MUST be sorted in ascending code-point order, MUST be duplicate-free, and MUST exclude the language's own identifier.
+A language reference MUST carry `schema_version`, `grammar_checksum`, `source_hash`, and `embedded`. A theme or formatting reference MUST NOT carry `grammar_checksum`, `source_hash`, or `embedded`. The `embedded` array MUST be the transitive dependency closure computed from the compiled semantics package's `embedded` declarations and `delegate` composition references (Clause 11), MUST be sorted in ascending code-point order, MUST be duplicate-free, and MUST exclude the language's own identifier.
 
 === Semalume bundle (`semalume.bundle`)
 
@@ -696,11 +699,11 @@ A conforming consumer MUST implement the resolution order, closure resolution, c
 
 A distributor MUST package the data directory without alteration and MUST NOT embed generated output inside the installed library package at run time. A distributor MAY choose bundling, a separate data package, or release assets, and MUST document which path the consumer uses to select the directory and how to set it explicitly.
 
-A distributor that publishes a bundle, collection, lockfile, or registry index MUST validate the document against its schema in `semalume/grammars/schema/`, publish the sorted ordering and checksum fields required by Clause 13, and publish immutable objects at the content-addressed URL scheme with immutable cache headers while revalidating the registry index.
+A distributor that publishes a bundle, collection, lockfile, or registry index MUST validate the document against its schema in `grammars/schema/`, publish the sorted ordering and checksum fields required by Clause 13, and publish immutable objects at the content-addressed URL scheme with immutable cache headers while revalidating the registry index.
 
 === Data manifest validator conformance
 
-A conforming data manifest validator MUST validate `semalume.bundle`, `semalume.collection`, `semalume.lock`, `semalume.registry`, and `semalume.cache-index` documents against their schemas in `semalume/grammars/schema/`, checking required fields and constants, identifier patterns, `sha256:` checksum format, `kind` values, sorted ordering (`entries` by (`kind`, `id`); registry `bundles` by `bundle_version` and `artifacts` by (`kind`, `id`, `version`); unique (`kind`, `id`) entries), bundle self-containment and embedded closure completeness, `runtime_compat` range well-formedness, collection constraint grammar well-formedness and non-empty requirement lists, and lockfile pinned-entry completeness. It MUST verify the bundle manifest checksum by recomputation, MUST reject unknown schema major versions, MUST report errors and warnings distinctly, MUST exit non-zero when errors remain, and MUST NOT mutate the documents it validates.
+A conforming data manifest validator MUST validate `semalume.bundle`, `semalume.collection`, `semalume.lock`, `semalume.registry`, and `semalume.cache-index` documents against their schemas in `grammars/schema/`, checking required fields and constants, identifier patterns, `sha256:` checksum format, `kind` values, sorted ordering (`entries` by (`kind`, `id`); registry `bundles` by `bundle_version` and `artifacts` by (`kind`, `id`, `version`); unique (`kind`, `id`) entries), bundle self-containment and embedded closure completeness, `runtime_compat` range well-formedness, collection constraint grammar well-formedness and non-empty requirement lists, and lockfile pinned-entry completeness. It MUST verify the bundle manifest checksum by recomputation, MUST reject unknown schema major versions, MUST report errors and warnings distinctly, MUST exit non-zero when errors remain, and MUST NOT mutate the documents it validates.
 
 === Resolver conformance
 
