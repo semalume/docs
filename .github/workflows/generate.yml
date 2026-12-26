@@ -24,6 +24,44 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Checkout theme registry for documentation drift checks
+        uses: actions/checkout@v4
+        with:
+          repository: semalume/themes
+          path: .deps/themes
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /themes/
+            /tools/
+
+      - name: Checkout grammar registry for documentation drift checks
+        uses: actions/checkout@v4
+        with:
+          repository: semalume/grammars
+          path: .deps/grammars
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /vocabulary/
+            /schema/
+            /tools/
+            /languages/*/manifest.json
+            /languages/*/*.smls
+
+      - name: Check documentation drift
+        run: >
+          ruby scripts/check_docs_drift.rb --verbose
+          --themes-dir .deps/themes
+          --grammars-dir .deps/grammars
+
+      - name: Stamp documentation version
+        run: ruby scripts/stamp_docs_version.rb --output docs-version.json
+
+      - name: Upload documentation version stamp
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-version
+          path: docs-version.json
+
       - name: Cache Metanorma assets
         uses: actions-mn/cache@v1
 

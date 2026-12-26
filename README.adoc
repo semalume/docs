@@ -2,9 +2,21 @@
 
 image:https://github.com/semalume/docs/workflows/generate/badge.svg["Build Status", link:https://github.com/semalume/docs/actions?query=workflow%3Agenerate"]
 
-This document is available in its rendered forms here:
+== Canonical documentation
 
-* https://semalume.github.io/docs/[Semalume specifications]
+This repository is the single canonical source for the SML 1–14 specification
+series. The canonical rendered site is
+https://semalume.github.io/docs/[https://semalume.github.io/docs/], built from
+the `main` branch of https://github.com/semalume/docs[semalume/docs]. Other
+sites and documents link to this site or to the numbered source files; they
+MUST NOT duplicate or re-describe these specifications.
+
+The series is at edition 1 (SML 1–14). Every build stamps the source commit and
+series edition: `scripts/stamp_docs_version.rb` writes `docs-version.json`
+(`series`, `edition`, `documents`, `commit`, `canonical_url`, `built_at`) from
+the checked-out commit, and the `generate` workflow writes it for every build
+and uploads it as the `docs-version` artifact. Each specification file also
+records its own revision date in `:revdate:`.
 
 == Introduction
 
@@ -14,13 +26,20 @@ vocabulary, semantic and syntax streams, presentation model, packages,
 protocols, conformance requirements, and integration profiles.
 
 Semalume separates five concerns: grammar recognition, semantic
-classification, theme/appearance resolution, formatting (text layout), and
+classification, theme and appearance, formatting (text layout), and
 medium-specific presentation. Source code is represented by lossless,
 presentation-neutral streams that can be serialized into XML, JSON, or
 other formats; themes are resolved only at the end of the presentation
 stack.
 
-PARG grammar languages and compiled PARG artifacts are specified by the
+Terminology follows SML 1. A grammar is the PARG source (`.parg`) and its
+compiled PARG artifact; semantics (classification) is the `.smls` source and
+`semalume.semantics` package, whose selectors are `rule` and `path` bindings;
+the vocabulary is the versioned `semalume.vocabulary` role and modifier set; a
+theme is the `.slt` source and `semalume.theme` package; and formatting is the
+`.smlf` source and `semalume.formatting` package.
+
+The PARG grammar language and the PARG artifact format are specified by the
 Parsanol specifications (PN 1, PN 2). Model declarations and JSON/XML
 serializations are specified by the LutaML specifications (RS 3001,
 RS 3006, RS 3010). This series references those specifications and does
@@ -87,12 +106,54 @@ bundle install
 metanorma site generate --agree-to-terms
 ----
 
+=== Documentation checks
+
+`scripts/check_docs_drift.rb` verifies that the series index, SML cross-references,
+shared counts (vocabulary, theme registry), and referenced tool paths stay in
+sync, and fails non-zero on drift. When the sibling `themes` and `grammars`
+checkouts are present, it also compares the documented counts against the actual
+sources:
+
+[source,console]
+----
+ruby scripts/check_docs_drift.rb --themes-dir ../themes --grammars-dir ../grammars
+----
+
+`scripts/stamp_docs_version.rb --output docs-version.json` writes the source
+commit and series edition stamp described above.
+
+== Package names and versioning
+
+All four runtimes are published under the single package name `semalume`:
+
+[source,console]
+----
+gem install semalume      # RubyGems: https://rubygems.org/gems/semalume
+pip install semalume      # PyPI: https://pypi.org/project/semalume/
+npm install semalume      # npm: https://www.npmjs.com/package/semalume
+cargo add semalume        # crates.io: https://crates.io/crates/semalume (library)
+cargo install semalume    # crates.io: CLI binary
+----
+
+Each runtime line is versioned independently with semantic versioning; the four
+versions are not required to match. Vocabulary versions are matched exactly at
+load time (additive changes bump minor, breaking changes bump major); artifact
+document schemas are compatible within a supported major; and a bundle's
+`runtime_compat` range (inclusive `min`, exclusive `max`) gates which runtime
+versions may load it. SML 14 defines the versioning cadence and compatibility
+rules, and requires that documentation not assert a runtime or source version
+that is not derived from published metadata. Release versions are chosen by the
+owner through each repository's release workflow, not by tools.
+
 == Release verification
 
 Every GitHub release publishes the built artifacts together with
 `SHA256SUMS`, an `*.spdx.json` SBOM (when the repository dependency graph
 provides one), and a GitHub artifact attestation over the uploaded release
-files. Verify what you downloaded before installing:
+files. Verify what you downloaded before installing. `<version>` below is a
+placeholder; the authoritative version is the one reported by the installed
+runtime (for example `semalume-rs version`), never a value hard-coded in this
+documentation:
 
 [source,console]
 ----

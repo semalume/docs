@@ -12,7 +12,7 @@
 :local-cache-only:
 
 .Foreword
-This document is part of the Semalume specifications series that defines the model-driven syntax-highlighting platform. It specifies how Semalume conformance is evidenced: the shared conformance corpus and its byte-covering token invariants, the validation of language directories, byte-identical replay across the Rust, Ruby, Python, and TypeScript runtimes, end-to-end rendered-style parity with the pinned Rouge reference, the status vocabulary of the porting ledger, and the machine-readable receipt formats for benchmarks and final sweeps. PARG grammar sources and compiled PARG artifacts are specified by Parsanol PN 1 and PN 2, and the conformance protocol for corpora and promotion is Parsanol PN 7; model declarations and serialization rules are specified by LutaML RS 3001, RS 3006, and RS 3010. Those documents are cited rather than duplicated.
+This document is part of the Semalume specifications series that defines the model-driven syntax highlighting platform. It specifies how Semalume conformance is evidenced: the shared conformance corpus and its byte-covering token invariants, the validation of language directories, byte-identical replay across the Rust, Ruby, Python, and TypeScript runtimes, end-to-end rendered-style parity with the pinned Rouge reference, the status vocabulary of the porting ledger, and the machine-readable receipt formats for benchmarks and final sweeps. PARG grammar sources and compiled PARG artifacts are specified by Parsanol PN 1 and PN 2, and the conformance protocol for corpora and promotion is Parsanol PN 7; model declarations and serialization rules are specified by LutaML RS 3001, RS 3006, and RS 3010. Those documents are cited rather than duplicated.
 
 == Introduction
 
@@ -182,7 +182,7 @@ A corpus MUST satisfy the following invariants for every case:
 . every token's `role` MUST exist in the vocabulary, and every modifier MUST exist in the vocabulary;
 . each token's `line` and `column` MUST be consistent with its `offset` under the runtime's position rules, including for CRLF input and multi-byte UTF-8 characters.
 
-The validator enforces invariants 1 through 6 by walking the token list: a token whose `offset` differs from the running cursor is a gap or overlap; a non-positive or non-integer length is invalid; an unknown role or modifier is an error; and a final cursor that differs from `input.bytesize` is a coverage error. Corpus construction verifies the same contiguity and reconstruction before writing a golden.
+The validator enforces the seven invariants in two parts. By walking the token list it checks the first six invariants: a token whose `offset` differs from the running cursor is a gap or overlap; a non-positive or non-integer length is invalid; an unknown role or modifier is an error; and a final cursor that differs from `input.bytesize` is a coverage error. Invariant 7 is checked against each runtime's position implementation and the position and encoding conformance vectors of SML 6 and SML 7: `line` and `column` must agree with `offset` under the runtime's position rules for LF, CRLF, and multi-byte UTF-8 input. Corpus construction verifies the same contiguity and reconstruction before writing a golden.
 
 === Inputs, goldens, and checksum pins
 
@@ -197,16 +197,16 @@ Recovery cases (tag `recovery`) cover malformed and incomplete inputs such as tr
 
 == Validation of language directories
 
-The language validator (`grammars/tools/validate_language.rb`) checks one language directory and its build pairing. Its options include `--language-dir`, `--vocabulary`, `--schema-dir`, and `--build-dir`; the build directory defaults to `build/artifacts/languages` or the `SEMALUME_BUILD_DIR` environment variable. It reports errors and warnings separately and exits non-zero when any error remains.
+The language validator is the `semalume validate` operation of the Semalume CLI (backed by the shared `LanguageValidator`). It checks one language directory and its build pairing: `semalume validate <language-dir>` or `semalume validate --language-dir <dir>`, with `--vocabulary PATH` and `--build-dir DIR`; `semalume validate --languages-dir <root>` validates every language directory under a root. The build directory defaults to `build/artifacts/languages` relative to the language directory or the `SEMALUME_BUILD_DIR` environment variable. It reports errors and warnings separately and exits non-zero when any error remains.
 
 [cols="3,4",options="header"]
 |===
 | Check area | Rules
 | Manifest | Has `manifest.json`; required fields `kind`, `schema_version`, `id`, `title`, `version`, `entries`, `artifacts`, `service_model`, `provenance`, `license`; `kind` equals `semalume.language`; `schema_version` equals `1.0.0`; `id` matches the language identifier pattern; `service_model.capabilities.highlighting` is present
 | Provenance | `upstream`, `upstream_version`, `upstream_class`, and `license` are non-empty; `pygments_notice` is recorded; a provenance license without MIT for a Rouge-derived language is a warning
-| Source tree hygiene | No compiled or retired files (`*.parg.json`, `*.smlc`, `*.smlt`, `*.smla`, `*.smlf`, `*.semalume`, `*.semalume.json`) in the language directory; `artifacts.classification` is rejected as retired
-| Source references | `artifacts.grammar` names a `.parg` source and `artifacts.semantics` names a `.smls` source; both sources exist; declared `source_hash` values equal the SHA-256 digests of the source files
-| Compiled pairing | Compiled `.parg.json`, `.smls.json`, and `.package.json` exist in the build directory; semantics `kind` is `semalume.semantics`; semantics language equals the language id; semantics grammar checksum and source hash match the compiled grammar; source file names and hashes match the DSL sources; a missing compiled pair is a warning directing a build
+| Source tree hygiene | No compiled or retired files (`*.parg.json`, `*.smll.json`, `*.smlc`, `*.smlt`, `*.smla`, `*.smlf`, `*.semalume`, `*.semalume.json`) in the language directory; `artifacts.classification` is rejected as retired
+| Source references | `artifacts.grammar` names a `.parg` source and `artifacts.semantics` names a `.smls` source; both sources exist; the optional `artifacts.semantic_lint` names a `.smll` source that exists; declared `source_hash` values equal the SHA-256 digests of the source files
+| Compiled pairing | Compiled `.parg.json`, `.smls.json`, and `.package.json` exist in the build directory; semantics `kind` is `semalume.semantics`; semantics language equals the language id; semantics grammar checksum and source hash match the compiled grammar; source file names and hashes match the DSL sources; a missing compiled pair is a warning directing a build; a compiled `.smll.json` is validated against `artifacts.semantic_lint` when declared and reported as a warning when unlisted
 | Vocabulary | Every compiled binding role and modifier is in the vocabulary
 | Corpus | Corpus language and schema match; `grammar_checksum` and `semantics_checksum` match the compiled packages; `artifacts.classification_checksum` is rejected as retired; token offsets cover input bytes; token lengths are positive; roles and modifiers are in the vocabulary
 |===
@@ -221,7 +221,7 @@ Comparison is made over canonical JSON: objects with keys sorted, arrays in orde
 
 === Embedded closure
 
-Before replay, the tool computes the embedded-language dependency closure from the compiled semantics packages and passes it to every runtime. The closure resolves sibling `<nested>.parg.json` and `<nested>.smls.json` packages recursively from the build directory, without cycles. Each runtime constructor receives the outer grammar and semantics JSON and the embedded list, where each entry carries the nested language identifier, grammar JSON, and classification JSON. Embedded cases in the corpus exercise this path, and inner token language fields are compared like any other token field.
+Before replay, the tool computes the embedded-language dependency closure from the compiled semantics packages and passes it to every runtime. The closure covers embedded declarations and `delegate`/`literate` composition references (SML 11) and resolves sibling `<nested>.parg.json` and `<nested>.smls.json` packages recursively from the build directory, without cycles. Each runtime constructor receives the outer grammar and semantics JSON and the embedded list, where each entry carries the nested language identifier, grammar JSON, and classification JSON. Embedded cases in the corpus exercise this path, and inner token language fields are compared like any other token field.
 
 === Replay tool and receipt
 
@@ -255,7 +255,7 @@ The comparator `grammars/tools/validate_render_e2e.rb` runs Rouge's lexer and CS
 * A style difference is reported as a `style-mismatch` spanning the first and last differing characters with the text, Rouge style, and Semalume style.
 * Cases tagged `recovery` are architectural differences, not failures. Rouge continues tokenizing malformed input with best-effort regex states; Semalume marks uncovered spans as invalid or recovered. Their differences are accumulated in the receipt's recovery counters and recorded under the language's `recovery_differences`.
 * A non-recovery style mismatch is accepted only if it matches an entry in the language's `intentional-differences.json`. That document has `kind` `semalume.intentional-differences`, `schema_version` `1.0.0`, `language`, and a `differences` array whose entries may restrict by `case`, `text`, and `themes` and MUST carry a `reason`. Matched mismatches are recorded as intentional differences in the receipt with their character counts; any remaining mismatch fails the run.
-* Themes are the compiled theme set extracted from Rouge (25 base themes: the 13 Rouge theme classes plus light and dark variants). Only themes with a Rouge counterpart are compared; derived flavor themes have no Rouge counterpart and are covered by flavor validation (SML 3).
+* Themes are the compiled theme set extracted from Rouge: 25 of the 75 base themes are Rouge-derived (the 13 Rouge theme classes plus light and dark variants). Only themes with a Rouge counterpart are compared; Pygments-derived base themes, the `metanorma` base theme, and derived themes (including `ogc`) have no Rouge counterpart and are covered by theme validation and flavor validation (SML 3).
 
 === Parity receipts and gates
 
@@ -339,7 +339,7 @@ The numbers are recorded with their `kind` and with the receipt's `waiver_or_pla
 
 == Final sweep and receipts
 
-The final sweep (`grammars/tools/final_sweep.rb`) walks every language directory in sorted order, runs the language validator for each, and unless `--skip-replay` is given runs the cross-runtime replay for every language that has a corpus. It writes a receipt with `kind` `semalume.final-sweep-receipt`, `schema_version` `1.0.0`, `languages` keyed by language id with `valid`, `valid_message`, and when replayed `replay_ok` and `replay_message`, and `totals` with `languages`, `valid`, `replay_ok`, `replay_skipped`, and `failed`. It exits non-zero when any language fails validation.
+The final sweep (`grammars/tools/final_sweep.rb`) walks every language directory in sorted order, runs the language validator (`Semalume::LanguageValidator`, the same checks as `semalume validate`) for each, and unless `--skip-replay` is given runs the cross-runtime replay for every language that has a corpus. It writes a receipt with `kind` `semalume.final-sweep-receipt`, `schema_version` `1.0.0`, `languages` keyed by language id with `valid`, `valid_message`, and when replayed `replay_ok` and `replay_message`, and `totals` with `languages`, `valid`, `replay_ok`, `replay_skipped`, and `failed`. It exits non-zero when any language fails validation.
 
 Protocol conformance is evidenced by its own receipts: the LSP conformance tool records `kind` `semalume.lsp-conformance-receipt` with `lsp_target` `3.18` and `lsp319_gated` true, and the Semalume Model Protocol tool records `kind` `semalume.smp-conformance-receipt` with `protocol` `smp` and `protocol_version` `1.0.0`; each records `checks`, `passed`, `failures`, and per-check results. Protocol semantics are specified in SML 10.
 
