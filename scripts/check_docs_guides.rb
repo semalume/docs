@@ -54,13 +54,16 @@ module DocsGuides
     "/blog/" => []
   }.freeze
   GITHUB_REPOS = %w[
-    docs grammars themes semalume-rs semalume-ruby semalume-py semalume-ts semalume.github.io
+    .github docs grammars themes semalume-rs semalume-ruby semalume-py semalume-ts semalume.github.io
   ].freeze
   REGISTRY_URLS = [
     "https://rubygems.org/gems/semalume",
     "https://pypi.org/project/semalume/",
     "https://www.npmjs.com/package/semalume",
     "https://crates.io/crates/semalume"
+  ].freeze
+  EXTERNAL_URLS = [
+    "https://slsa.dev/provenance/v1"
   ].freeze
   MCP_METHODS = %w[
     initialize ping tools/list tools/call notifications/initialized
@@ -408,7 +411,7 @@ module DocsGuides
         end
       elsif url.start_with?("https://github.com/")
         validate_github_url(relative_path, url)
-      elsif REGISTRY_URLS.include?(url)
+      elsif REGISTRY_URLS.include?(url) || EXTERNAL_URLS.include?(url)
         nil
       else
         failure("#{relative_path}: unrecognized external link #{url} (add it to the allowlist or fix the link)")
