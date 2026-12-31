@@ -60,8 +60,12 @@ The getting-started guides mirror the audience paths of the https://www.semalume
 | Task | Start with | Contract
 
 | Highlight code in a browser or worker
-| https://semalume.github.io/docs/documents/guides/getting-started/docs-and-developer-portals.html[Docs sites and wasm] (TypeScript/wasm runtime or `BundleLoader`)
+| https://semalume.github.io/docs/documents/guides/getting-started/docs-and-developer-portals.html[Docs sites and wasm] (TypeScript/wasm runtime, `BundleLoader`, or browser and docs adapters)
 | SML 8, SML 9
+
+| Highlight Markdown fences in a docs pipeline (Markdown-it, remark, rehype, Astro)
+| https://semalume.github.io/docs/documents/guides/getting-started/docs-and-developer-portals.html[Docs sites and wasm] and https://github.com/semalume/semalume-ts/blob/main/docs/adapters.md[adapter documentation]
+| SML 8
 
 | Generate HTML and scoped CSS at build time
 | https://semalume.github.io/docs/documents/guides/getting-started/docs-and-developer-portals.html[Docs sites and wasm] (`semalume-rs render-html`, `semalume-rs css`) and https://semalume.github.io/docs/documents/guides/getting-started/technical-publishing.html[Publishing]
@@ -173,5 +177,5 @@ All four runtimes publish under the single package name `semalume` (SML 14). Ver
 
 | TypeScript/wasm runtime
 | `npm install semalume`
-| https://github.com/semalume/semalume-ts[semalume-ts README] and https://www.npmjs.com/package/semalume[npm]
+| https://github.com/semalume/semalume-ts[semalume-ts README], https://github.com/semalume/semalume-ts/blob/main/docs/adapters.md[browser and docs adapters], and https://www.npmjs.com/package/semalume[npm]
 |===
