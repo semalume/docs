@@ -319,6 +319,7 @@ module DocsDrift
         base = text[/(\d+) base themes/, 1]&.to_i
         rouge = text[/(\d+) extracted from Rouge 5\.1\.0/, 1]&.to_i
         pygments = text[/(\d+) extracted from Pygments 2\.20\.0/, 1]&.to_i
+        asciichem = text[/(\d+) extracted from the asciichem/, 1]&.to_i
         derived = parse_number(text[/and (\w+) derived themes/, 1])
         classes = text[/(\d+) theme classes/, 1]&.to_i
 
@@ -330,8 +331,9 @@ module DocsDrift
         expect(classes == 13, "SML 3 must state the 13 Rouge theme classes (got #{classes.inspect})")
 
         if base && rouge && pygments
-          expect(base == rouge + pygments + 1,
-                 "SML 3 base theme arithmetic drift: #{base} != #{rouge} + #{pygments} + 1 metanorma base")
+          other = asciichem.to_i
+          expect(base == rouge + pygments + 1 + other,
+                 "SML 3 base theme arithmetic drift: #{base} != #{rouge} + #{pygments} + 1 metanorma + #{other} asciichem")
         end
         if total && base && derived
           expect(total == base + derived,
@@ -378,7 +380,8 @@ module DocsDrift
           derived: derived_ids.length,
           rouge: upstream_counts["rouge"],
           pygments: upstream_counts["pygments"],
-          metanorma: upstream_counts["metanorma"]
+          metanorma: upstream_counts["metanorma"],
+          asciichem: upstream_counts["asciichem"]
         }
         note("themes: #{actual.inspect}; derived=#{derived_ids.inspect}; base=#{base_ids.length}")
 
@@ -388,6 +391,13 @@ module DocsDrift
         expect(pygments == actual[:pygments], "SML 3 Pygments theme count #{pygments} != actual #{actual[:pygments]}")
         expect(derived == actual[:derived], "SML 3 derived theme count #{derived} != actual #{actual[:derived]}")
         expect(actual[:metanorma] == 1, "expected 1 metanorma base theme, found #{actual[:metanorma]}")
+        if actual[:asciichem].positive?
+          expect(asciichem == actual[:asciichem],
+                 "SML 3 asciichem theme count #{asciichem.inspect} != actual #{actual[:asciichem]}")
+          expect(text.include?("asciichem"), "SML 3 must mention the asciichem base themes")
+        else
+          expect(asciichem.nil?, "SML 3 documents asciichem themes that do not exist")
+        end
 
         expected_derived = %w[bold-flavor example-flavor ogc]
         expect(derived_ids == expected_derived,
