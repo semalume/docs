@@ -1,0 +1,6 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"docs-example","version":"1.0.0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tokenize","arguments":{"input":"{\"a\": [1, true]}"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"semantic_tokens","arguments":{"input":"{\"a\": 1}","encoding":"utf-16"}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"cst","arguments":{"input":"{\"a\": 1}","query":"nodeAt","offset":1}}}

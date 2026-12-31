@@ -1,0 +1,14 @@
+{
+  "upstream": "rouge",
+  "upstream_version": "5.1.0",
+  "upstream_checksum": "sha256:8001ffae9559271e42f1b3922befd24fbaf4ffdb05a36c365b8d2a913cb7755a",
+  "upstream_class": "Rouge::Lexers::JSON",
+  "upstream_file": "lib/rouge/lexers/json.rb",
+  "upstream_tag": "json",
+  "license": ["MIT", "BSD-2-Clause"],
+  "attribution": "Port based on Rouge 5.1.0 (MIT); adapted Pygments material under BSD-2-Clause.",
+  "pygments_notice": true,
+  "ported_by": "Ronald Tse",
+  "ported_at": "2026-12-16",
+  "deviations": []
+}

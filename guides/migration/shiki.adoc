@@ -1,0 +1,113 @@
+= Migrating from Shiki
+:docnumber: GS-12
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Migrating from Shiki
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide maps Shiki highlighting, TextMate grammars and themes, and build-time HTML rendering to Semalume concepts, and states the available importers, benchmarks, and limits. Shiki consumes TextMate grammars and themes; the TextMate importers and mappings are therefore the migration path. The normative contracts are SML 3 (themes), SML 8 (presentation model and media projections), SML 9 (packages and data distribution), and SML 13 (conformance and benchmarking). Terminology follows SML 1.
+
+== Concept mapping
+
+[cols="2,3,3",options="header"]
+|===
+| Shiki concept | Semalume concept | Notes
+
+| Bundled TextMate grammar (`langs/*.json` / `.tmLanguage`)
+| PARG grammar (`.parg`) and `.smls` semantics source
+| No Shiki or TextMate grammar converter exists. Grammars are authored; lite tokenizer grammars can be projected from a canonical deep grammar.
+
+| Theme (VS Code theme JSON or `.tmTheme`)
+| `.slt` theme source compiled to `semalume.theme`
+| Imported with `themes/tools/import_tmtheme.rb`; see https://semalume.github.io/docs/documents/guides/migration/textmate.html[Migrating from TextMate and VS Code].
+
+| Scope-to-colour resolution
+| Role and modifier selectors resolved from the vocabulary hierarchy
+| Scope selectors map to canonical roles through `grammars/mapping/ecosystem/textmate-scopes.tsv`.
+
+| `codeToTokens(code, { lang, theme })`
+| Semantic token stream plus resolved presentation expression
+| Tokens are presentation-neutral; themes are applied last and projected to HTML plus CSS, ANSI, LaTeX, PDF, DOCX, or editor tokens (SML 8).
+
+| `codeToHtml` / build-time HTML
+| `semalume-rs render-html` plus `semalume-rs css`, the Ruby `Catalog`, or the wasm runtime
+| CSS is emitted once and scoped; no per-block inline styles are required.
+
+| Shiki transformers (`hast` visitors)
+| Backend projection of `semalume.presentation`
+| Semalume does not expose a haste AST plugin pipeline; content transformations belong in the host site pipeline, not the highlighter.
+
+| Line tokens
+| Lossless CST and byte-covering semantic token stream
+| Semalume adds structure, diagnostics, navigation, formatting, and cross-runtime parity (SML 7, SML 10).
+|===
+
+== Migrate themes from Shiki
+
+Shiki themes are TextMate or VS Code theme JSON. Import them with the TextMate theme importer:
+
+[source,console]
+----
+ruby themes/tools/import_tmtheme.rb --input mytheme.json --id vscode.mytheme \
+  --license MIT --attribution "My Theme (MIT)" \
+  --vocabulary grammars/vocabulary/semalume-vocabulary.json \
+  --report build/receipts/shiki-import.json
+----
+
+The importer merges VS Code `include` chains, resolves repeated rules per role by scope specificity and order, and reports lossiness in a `semalume.theme-import-report` manifest (`--report`): skipped selectors, unmapped scopes, discarded descendant contexts, unsupported colour values, defaulted base colours, and unimported VS Code `semanticTokenColors`. Validate the imported theme with the contrast, schema, checksum, and snapshot gates in https://semalume.github.io/docs/documents/guides/getting-started/themes-and-accessibility.html[Themes and accessibility].
+
+== Migrate grammars and highlighting
+
+Shiki grammars are TextMate grammars; map their scopes to canonical roles to plan a port:
+
+[source,console]
+----
+ruby grammars/tools/ecosystem/textmate_scopes.rb \
+  --input grammars/fixtures/ecosystem/textmate/scopes.txt \
+  --output build/receipts/shiki-scopes.json
+----
+
+The mapping report shows which scope selectors map to which roles and which are unmapped. Use it to design `.smls` bindings and, where needed, to extend `grammars/mapping/ecosystem/textmate-scopes.tsv`. A production migration still requires a PARG grammar for the language (SML 2).
+
+For a documentation site that render-highlights at build time with Shiki, replace the HTML and CSS generation with Semalume:
+
+* Build-time: `semalume-rs render-html` and `semalume-rs css` (or the Ruby `Catalog`) emit span-classed HTML and one scoped stylesheet.
+* Browser runtime: the TypeScript/wasm package renders the same spans and CSS in the browser or a Worker.
+* Publishing: the same stream projects to ANSI, LaTeX, PDF, DOCX, and Metanorma.
+
+See https://semalume.github.io/docs/documents/guides/getting-started/docs-and-developer-portals.html[Documentation sites and developer portals] and https://semalume.github.io/docs/documents/guides/getting-started/technical-publishing.html[Technical publishing and Metanorma].
+
+== Benchmark honestly
+
+Shiki is a highlighter baseline in the competitive benchmark harness. Run the Shiki harness directly:
+
+[source,console]
+----
+SHIKI_MODULE=/path/to/shiki/dist/index.mjs \
+  node grammars/tools/shiki_bench.mjs grammars/benchmarks/json-large.json json 10 3
+----
+
+In the full harness, pass `--shiki-module PATH`. Every record states its `kind` (`highlighter` for Shiki and the Semalume runtimes), method, and whether process startup, artifact load, and output serialization are included. Compare only within the same `kind`; where Semalume trails, the receipt records a measured ratio and a `waiver_or_plan` rather than an unsupported parity claim (SML 13).
+
+== Limits
+
+* There is no Shiki-to-Semalume converter. Shiki is a TextMate-grammar highlighter; migrating a language requires authoring a PARG grammar and `.smls` bindings.
+* Shiki grammars and themes are line-oriented TextMate artifacts. Shiki has no cross-language semantic role vocabulary, no lossless CST, no diagnostics, navigation, formatting, or cross-runtime token parity out of the box; Semalume properties beyond highlighting are new capabilities, not a one-to-one port.
+* Shiki theme JSON that is not a VS Code `tokenColors` theme or `.tmTheme` is not imported automatically; unsupported constructs are reported. Shiki's internal theme colour normalization may differ from the importer's; re-check rendered colours after import.
+* Shiki transformers and `hast` pipeline plugins have no Semalume equivalent; keep host-page transformations in your site build and use Semalume only for highlighting metadata and projection.
+* Scope coverage depends on the TextMate mapping table; unmapped scopes are reported and need explicit mapping.
+* Build-time HTML rendering with Shiki is not a performance-equivalent swap: Shiki is a specialized highlighter, and Semalume's measured ratios are published in the benchmark receipts with their `kind` and methodology.
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/3/document.html[SML 3 — Themes], https://semalume.github.io/docs/documents/8/document.html[SML 8 — Presentation model and media projections], and https://semalume.github.io/docs/documents/13/document.html[SML 13 — Conformance and benchmarking].
+* Related migration guides: https://semalume.github.io/docs/documents/guides/migration/textmate.html[TextMate and VS Code] and https://semalume.github.io/docs/documents/guides/migration/index.html[all migration guides].
+* Use-case context: https://www.semalume.org/use-cases/#docs-and-developer-portals[Documentation and developer portals].
+* Live evidence: https://www.semalume.org/status/[Status receipts] and https://www.semalume.org/themes/[Theme registry].

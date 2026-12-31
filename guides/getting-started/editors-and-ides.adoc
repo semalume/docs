@@ -1,0 +1,138 @@
+= Getting started: editors and IDEs (LSP 3.18/3.19)
+:docnumber: GS-2
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Getting started: editors and IDEs (LSP 3.18/3.19)
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide is the getting-started path for editor vendors, IDE extension authors, and review tools. It shows how to start the Semalume language server (LSP 3.18 with capability-gated 3.19 extensions), configure a single language or a workspace, and use the advertised capabilities. The normative contract is SML 10; the CST, diagnostics, and formatting contracts are SML 7 and SML 4. Terminology follows SML 1.
+
+== What the language server provides
+
+The LSP adapter is a thin projection of the shared model engine. It serves semantic tokens, diagnostics, hover, completion, navigation, symbols, folding, selection ranges, inlay hints, code actions, document links, code lenses, formatting, call hierarchy, and workspace indexing over JSON-RPC 2.0 with `Content-Length` framing on stdio. Protocol tokens carry roles, modifiers, and languages only; never colour, font, class, or other appearance data (SML 10).
+
+== Install and load language data
+
+[source,console]
+----
+cargo install semalume
+gem install semalume
+semalume data install json
+export SEMALUME_CACHE="${SEMALUME_CACHE:-$HOME/.cache/semalume}"
+----
+
+== Start the server
+
+Single language from the shared cache:
+
+[source,console]
+----
+semalume-rs lsp --cache "$SEMALUME_CACHE" --language json \
+  --index-cache .semalume-index.json
+----
+
+Single language from explicit build artifacts:
+
+[source,console]
+----
+semalume-rs lsp \
+  --grammar build/artifacts/languages/json/json.parg.json \
+  --classification build/artifacts/languages/json/json.smls.json \
+  --vocabulary build/artifacts/vocabulary.json \
+  --model build/artifacts/formatting/json.smlf.json
+----
+
+Multi-language workspace:
+
+[source,console]
+----
+ruby grammars/tools/build_workspace_manifest.rb \
+  --languages json,markdown \
+  --artifacts build/artifacts \
+  --output semalume.workspace.json \
+  --index-cache .semalume-index
+semalume-rs lsp --workspace semalume.workspace.json \
+  --vocabulary build/artifacts/vocabulary.json
+----
+
+A workspace manifest is a `semalume.workspace` document. Each entry names the language, its compiled grammar and classification packages, and the filenames and extensions used to route documents:
+
+[source,json]
+----
+include::../../examples/editors/workspace-manifest.json[]
+----
+
+When `--workspace` is used, the server scans configured workspace folders for matching files, indexes unopened files, and applies `workspace/didChangeWatchedFiles` and `workspace/didChangeWorkspaceFolders` notifications. The optional `index_cache` path persists per-language semantic-index snapshots between sessions.
+
+== Initialize and open a document
+
+Messages are JSON-RPC 2.0 bodies framed by `Content-Length: <bytes>` followed by a blank line. The `initialize` request negotiates position encoding and declares semantic-token support:
+
+[source,json]
+----
+include::../../examples/editors/lsp-initialize.json[]
+----
+
+The server selects the first recognised encoding from `capabilities.general.positionEncodings` (`utf-8`, `utf-16`, or `utf-32`; default `utf-16`) and reports it as `positionEncoding`. Open a document with a notification (notifications carry no `id` and receive no response):
+
+[source,json]
+----
+include::../../examples/editors/lsp-did-open.json[]
+----
+
+Request full semantic tokens and receive relative-encoded 5-tuples under the advertised legend:
+
+[source,json]
+----
+include::../../examples/editors/lsp-semantic-tokens.json[]
+----
+
+== Advertised capabilities
+
+The baseline server advertises LSP 3.18:
+
+* `textDocumentSync` with open/close, incremental change (`change: 2`), and save without text.
+* `semanticTokensProvider` with the legend (16 token types, 11 token modifiers), `full: {delta: true}`, and `range: true`.
+* `diagnosticProvider` (`identifier: "semalume"`, `interFileDependencies: false`, `workspaceDiagnostics: true`) plus push diagnostics.
+* `hoverProvider`, `completionProvider` (resolve and trigger characters `.`, `:`, `"`, `'`, `(`), `definitionProvider`, `declarationProvider`, `typeDefinitionProvider`, `implementationProvider`, `referencesProvider`, `documentHighlightProvider`, `documentSymbolProvider`, `workspaceSymbolProvider`, `renameProvider` (with prepare), `callHierarchyProvider`.
+* `foldingRangeProvider`, `selectionRangeProvider`, `inlayHintProvider`, `codeActionProvider` (`quickfix`, `source.fixAll.semalume`, `refactor.rewrite.semalume`; resolve), `documentLinkProvider`, `codeLensProvider`.
+* `documentFormattingProvider`, `documentRangeFormattingProvider`, `documentOnTypeFormattingProvider`, and `textDocument/rangesFormatting`.
+* `inlineCompletionProvider` with `textDocument/inlineCompletion`.
+* `workspace.workspaceFolders` and `workspace.textDocumentContent` (`file`, `semalume`).
+
+LSP 3.19 extensions are served only when the client requests the gate: either `capabilities.experimental.semalume.lsp319` is true or `initializationOptions.lspVersion` starts with `3.19`. When the gate is on, the server advertises `experimental.semalume.lsp319` with `semanticTokensLanguageMetadata`, `augmentedSemanticTokens`, `multiRangeFormatting`, `inlineCompletion`, `foldingRangeRefresh`, and `completionApplyKind`, and serves `semalume/experimental/augmentedSemanticTokens`. When the gate is off, no experimental capability is advertised and the method returns method-not-found. See https://semalume.github.io/docs/documents/guides/reference/lsp-compatibility.html[LSP compatibility and capability tiers] for the full compatibility statement.
+
+== Diagnostics, formatting, and navigation
+
+* Push diagnostics arrive as `textDocument/publishDiagnostics` after open, change, save, and close. Pull diagnostics use `textDocument/diagnostic` and `workspace/diagnostic`. Each diagnostic carries `range`, `severity`, `code`, `source: "semalume"`, `message`, and `data.offset`.
+* Formatting uses `textDocument/formatting`, `textDocument/rangeFormatting`, `textDocument/rangesFormatting`, and `textDocument/onTypeFormatting` (trigger characters newline, `}`, `]`, `)`, `;`). With `insertSpaces: true`, `tabSize` sets the indentation width.
+* Completion returns vocabulary roles and document words; `completionItem/resolve` adds role documentation. Hover returns markdown with the token text, `Semalume role: **role**`, modifiers, and an embedded language when present.
+* Navigation (`definition`, `declaration`, `typeDefinition`, `implementation`, `references`, `documentHighlight`, `prepareRename`, `rename`) resolves through the scope-aware workspace semantic index for cross-document results.
+* Cancellation uses `$/cancelRequest`; a cancelled request receives `-32800`. Unknown methods return `-32601`; invalid engine parameters return `-32602`.
+
+== Reference VS Code client
+
+A minimal VS Code client ships in https://github.com/semalume/semalume-rs/tree/main/editors/vscode[`semalume-rs/editors/vscode`]. Build the server, run `npm install` in that folder, open it in VS Code, and launch with F5. Client settings:
+
+* `semalume.serverPath` — path to the `semalume-rs` binary.
+* `semalume.workspaceManifestPath` — path to a `semalume.workspace` manifest; when set, the client starts `semalume-rs lsp --workspace <manifest>` and overrides the grammar and classification settings.
+* `semalume.grammarPath` and `semalume.classificationPath` — single-language artifact paths.
+* `semalume.languageId` — VS Code language id (default `semalume`).
+
+== Browser editors
+
+For CodeMirror 6 and Monaco adapters, use the plain-data helpers shipped by the TypeScript/wasm runtime (`toCodeMirrorRanges`, `formatEditsToCodeMirror`, `toMonacoSemanticTokens`, `toMonacoLegend`, `formatEditsToMonaco`); see https://github.com/semalume/semalume-ts[semalume-ts README]. The browser runtime and worker API are covered in https://semalume.github.io/docs/documents/guides/getting-started/docs-and-developer-portals.html[Docs sites and developer portals].
+
+== Where to go next
+
+* Normative contract: https://semalume.github.io/docs/documents/10/document.html[SML 10 — Protocols: LSP 3.18/3.19 and SMP].
+* Compatibility and tiers: https://semalume.github.io/docs/documents/guides/reference/lsp-compatibility.html[LSP compatibility and capability tiers].
+* Use-case context: https://www.semalume.org/use-cases/#editors-and-ides[Editors and IDEs].
+* Live evidence: https://www.semalume.org/status/[Status receipts] and https://www.semalume.org/playground/[Playground].

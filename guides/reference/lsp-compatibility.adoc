@@ -1,0 +1,158 @@
+= Reference: LSP 3.18/3.19 compatibility and language capability tiers
+:docnumber: GS-13
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Reference: LSP 3.18/3.19 compatibility and language capability tiers
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This reference states the LSP 3.18 baseline and the capability-gated LSP 3.19 extensions of the Semalume language server, the conformance evidence recorded in receipts, and the language capability tiers derived in the capability matrix. The normative contract is SML 10; conformance evidence is specified by SML 13. Terminology follows SML 1.
+
+== LSP compatibility policy
+
+The Semalume language server implements LSP 3.18 as its baseline. Extensions beyond 3.18 are released only through a client-requested capability gate, so a 3.18 client never receives capabilities or methods it did not negotiate.
+
+The gate is on when either condition holds:
+
+* `initialize` params `capabilities.experimental.semalume.lsp319` is `true`; or
+* `initialize` params `initializationOptions.lspVersion` is a string starting with `3.19`.
+
+When the gate is on, the server advertises `experimental.semalume.lsp319` with:
+
+[cols="2,3",options="header"]
+|===
+| Extension flag | Surfaced behaviour
+
+| `semanticTokensLanguageMetadata` | Language metadata on semantic tokens and the augmented token method.
+| `augmentedSemanticTokens` | `semalume/experimental/augmentedSemanticTokens` returns `{tokens}` of `{line, start, length, tokenType, modifiers, language}`.
+| `multiRangeFormatting` | Multi-range formatting via `textDocument/rangesFormatting`.
+| `inlineCompletion` | Inline completion results with `selectedCompletionInfo` support.
+| `foldingRangeRefresh` | `workspace/foldingRange/refresh` after document changes when the client advertises `workspace.foldingRange.refreshSupport`.
+| `completionApplyKind` | Completion `itemDefaults` and item `applyKind` semantics (1 = replace, 2 = merge) honouring client support.
+|===
+
+When the gate is off, no `experimental` capability is advertised and `semalume/experimental/augmentedSemanticTokens` returns method-not-found. Extensions that are advertised at baseline are still listed in the capability object; for example `inlineCompletionProvider`, `callHierarchyProvider: true`, `workspace.workspaceFolders`, and `workspace.textDocumentContent` with schemes `file` and `semalume`.
+
+== Baseline capability surface (LSP 3.18)
+
+[cols="2,3",options="header"]
+|===
+| Area | Advertised and served
+
+| Transport and lifecycle
+| JSON-RPC 2.0 over stdio with `Content-Length` framing; `initialize`, `initialized`, `shutdown`, `exit`; unknown methods return `-32601`.
+
+| Position encodings
+| `utf-8`, `utf-16` (default), and `utf-32`, selected from `capabilities.general.positionEncodings`. Positions and semantic-token lengths use the negotiated encoding.
+
+| Synchronization
+| `textDocumentSync` `{openClose: true, change: 2, save: {includeText: false}}`; incremental ranged edits and whole-document replacement.
+
+| Semantic tokens
+| Legend of 16 token types and 11 token modifiers; `full` with `delta: true`, `range: true`; relative-encoded 5-tuples; `resultId` = first 16 hex digits of the input SHA-256 plus `:` and the encoding name.
+
+| Diagnostics
+| Push via `textDocument/publishDiagnostics` and pull via `textDocument/diagnostic` and `workspace/diagnostic`; `diagnosticProvider` with `identifier: "semalume"`.
+
+| Navigation and editing
+| `hover`, `completion` (resolve; trigger characters `.`, `:`, `"`, `'`, `(`), `definition`, `declaration`, `typeDefinition`, `implementation`, `references`, `documentHighlight`, `prepareRename`, `rename`, `documentSymbol`, `workspace/symbol`, `callHierarchy` (prepare and incoming/outgoing calls), `workspace/textDocumentContent`.
+
+| Presentation and structure
+| `foldingRange`, `selectionRange`, `inlayHint` (resolve), `documentLink` (resolve), `codeLens` (resolve), `inlineCompletion`.
+
+| Code actions
+| `codeActionProvider` kinds `quickfix`, `source.fixAll.semalume`, and `refactor.rewrite.semalume`; resolve; optional kind documentation when the client advertises `textDocument/codeAction/documentationSupport`.
+
+| Formatting
+| `textDocument/formatting`, `textDocument/rangeFormatting`, `textDocument/rangesFormatting`, `textDocument/onTypeFormatting` (first trigger newline; more triggers `}`, `]`, `)`, `;`).
+
+| Workspace
+| `workspace.workspaceFolders`, `workspace.didChangeWatchedFiles`, `workspace/didChangeWorkspaceFolders`, cross-document definition, references, rename, and symbols through the scope-aware workspace index.
+
+| Errors and cancellation
+| `$/cancelRequest` returns `-32800`; unknown method `-32601`; invalid params `-32602`; unknown document `-32001`; unknown diff version `-32002` (SMP).
+
+|===
+
+Protocol values never contain appearance data: token objects carry `offset`, `length`, `text`, `role`, `modifiers`, and `language` only. The semantic-token legend maps roles to token types, not to styles.
+
+== Conformance receipts
+
+The protocol conformance tools write machine-readable receipts to `grammars/receipts/` (SML 10, SML 13):
+
+* `grammars/tools/lsp_conformance.rb` writes `semalume.lsp-conformance-receipt` with `lsp_target: "3.18"` and `lsp319_gated: true`.
+* `grammars/tools/smp_conformance.rb` writes `semalume.smp-conformance-receipt` with `protocol: "smp"` and `protocol_version: "1.0.0"`.
+
+Each receipt covers a JSON baseline followed by a protocol matrix over plain, embedded, delegate, and literate languages, exercising UTF-8, UTF-16, and UTF-32 encodings, astral characters, CRLF, malformed recovery, incremental edits, multi-document workspaces, stale versions, cancellation, concurrent requests, malformed params, unknown methods, invalid ranges, JSON-RPC errors, transport parse errors, and deterministic protocol fuzzing.
+
+The committed LSP conformance receipt records 942 checks, 942 passed (baseline 92 checks plus a protocol matrix over 10 languages with 850 checks). The committed SMP conformance receipt records 1016 checks, 1016 passed (baseline 41 checks plus a protocol matrix over 10 languages with 975 checks). The https://www.semalume.org/status/[status page] publishes the live receipt summary; the language coverage matrix is `grammars/conformance/protocol-matrix.json`.
+
+== Language capability tiers
+
+Capability tiers describe the semantic depth of a language definition. Every language manifest declares a `capability_tier` and all ten `service_model.capabilities` (`highlighting`, `parser`, `semantic_tokens`, `semantic_overlay`, `semantic_lint`, `diagnostics`, `navigation`, `recovery`, `embedded_languages`, `formatting`). The published capability matrix (`grammars/receipts/language-capability-matrix.json`, kind `semalume.capability-matrix`) reports nine capability keys (`highlighting`, `parser`, `semantic_overlay`, `semantic_lint`, `diagnostics`, `navigation`, `recovery`, `embedded_languages`, `formatting`) as `available`, `deferred`, or `not-applicable`, and derives each language's tier from sources, manifests, and conformance receipts:
+
+[cols="2,4",options="header"]
+|===
+| Tier | Definition
+
+| `tokenizer`
+| Tokenizer profile only: highlighting from the lite grammar; no deep parser profile and no semantic-lint profile.
+
+| `parser`
+| Deep parser profile (lossless CST from the tailored deep grammar) without a semantic-lint profile.
+
+| `lint`
+| Semantic-lint profile over a tokenizer grammar: source-grounded semantic diagnostics without a deep parser profile.
+
+| `semantic`
+| Deep parser profile plus a validated semantic-lint profile with conformance fixtures.
+|===
+
+What each capability means:
+
+[cols="2,4",options="header"]
+|===
+| Capability key | Derived from
+
+| `highlighting`
+| Corpus and compiled semantics source present.
+| `parser`
+| `grammar_source.profile` is `parser` with a verified `projection` block (tailored deep grammar, lossless CST); otherwise `deferred`.
+| `semantic_overlay`
+| A declarative scope, definition, and reference overlay artifact; `deferred` for languages that rely on the generic token and role index.
+| `semantic_lint`
+| `<id>.smll` profile, `corpus/semantic-cases.json`, static profile validation, and a passing semantic-lint conformance receipt entry.
+| `diagnostics`
+| Syntax diagnostics; semantic diagnostics accompany `semantic_lint`.
+| `navigation`
+| LSP and SMP navigation (`lsp+smp:generic`, or `lsp+smp:overlay` with a semantic overlay).
+| `recovery`
+| Declared syntax recovery capability.
+| `embedded_languages`
+| `embed`, `delegate`, or `literate` declarations in `<id>.smls`.
+| `formatting`
+| `formatting/<id>.smlf` and a passing per-language format-conformance receipt.
+|===
+
+The matrix is never hand-edited. Re-derive and gate it with:
+
+[source,console]
+----
+cd grammars
+ruby tools/capability_matrix.rb --check
+----
+
+Use the matrix to set expectations for a language: a `tokenizer` language provides highlighting, diagnostics, navigation over generic token and role behaviour, and recovery; a `parser` language adds deep lossless CST; a `semantic` language adds validated semantic-lint diagnostics. Check the live counts in `grammars/receipts/language-capability-matrix.json` and on the https://www.semalume.org/status/[status page]; the priority target set is `mapping/priority-languages.json`.
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/10/document.html[SML 10 — Protocols] and https://semalume.github.io/docs/documents/13/document.html[SML 13 — Conformance].
+* Protocol quickstarts: https://semalume.github.io/docs/documents/guides/getting-started/editors-and-ides.html[Editors and IDEs] and https://semalume.github.io/docs/documents/guides/getting-started/ai-and-code-intelligence.html[AI agents and code intelligence].
+* Standards context: https://semalume.github.io/docs/documents/guides/reference/standards-alignment.html[Standards alignment].
+* Live evidence: https://www.semalume.org/status/[Status receipts] and https://www.semalume.org/grammars/[Grammar registry].

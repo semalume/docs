@@ -1,0 +1,3 @@
+<sourcecode id="example-intro" lang="ruby" linenums="true">def greet(name)
+  "Hello, #{name}"
+end</sourcecode>

@@ -1,0 +1,18 @@
+semalume_semantic_lint "1.0" language json {
+  title "JSON semantic-lint profile"
+  description "Declarative duplicate-key rule over the JSON lossless CST."
+
+  rule check_duplicate_key {
+    severity error
+    kind duplicate-declaration
+    title "Duplicate object key"
+    message "duplicate object key {name}"
+    normalize unquoted
+    declarations {
+      selector capture key_string
+    }
+    scope {
+      selector capture lbrace
+    }
+  }
+}

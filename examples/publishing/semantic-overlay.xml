@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<semantic-stream xmlns="https://semalume.org/ns/semantic-stream/1.0"
+                 source-ref="example-intro"
+                 source-hash="sha256:0f1e…c9"
+                 language="ruby" entry="main"
+                 grammar-checksum="sha256:…"
+                 semantics-checksum="sha256:…"
+                 vocabulary-version="1.0.0">
+  <token offset="0" length="3" line="1" column="1" role="keyword.declaration"/>
+  <token offset="3" length="1" line="1" column="4" role="whitespace"/>
+  <token offset="4" length="5" line="1" column="5" role="entity.name.function" modifiers="definition"/>
+</semantic-stream>

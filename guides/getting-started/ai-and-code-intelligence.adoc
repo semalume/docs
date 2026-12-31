@@ -1,0 +1,137 @@
+= Getting started: AI agents and code intelligence (MCP, SMP, workspace index)
+:docnumber: GS-1
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Getting started: AI agents and code intelligence (MCP, SMP, workspace index)
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide is the getting-started path for AI coding agents, agent harnesses, and code-intelligence products. It shows how to install the engine, load sealed language data, and call the Model Context Protocol (MCP) server, the Semalume Model Protocol (SMP), and the workspace index. The normative contracts are SML 10 (protocols), SML 7 (lossless CST, incremental model, diagnostics), and SML 6 (semantic stream). Terminology follows SML 1.
+
+== What you get
+
+One Rust engine serves three agent-facing surfaces over the same model queries:
+
+* `semalume-rs mcp` — an MCP server over stdio with the tools `tokenize`, `semantic_tokens`, `diagnostics`, `format`, `cst`, and `hover` (SML 10).
+* `semalume-rs smp` — the native Semalume Model Protocol over newline-delimited JSON-RPC 2.0 on stdio, adding model-graph queries, document lifecycle, incremental change and diff, subscriptions, transactional batches, and content-addressed invalidation (SML 10).
+* `semalume-rs index` — a scope-aware workspace semantic index exported as SCIP or LSIF JSON.
+
+Protocol tokens carry semantic data only: offset, length, text, role, modifiers, and language. They never carry colour, font, class, or other appearance data (SML 10).
+
+== Install and load language data
+
+Install the Rust CLI binary and the data manager CLI:
+
+[source,console]
+----
+cargo install semalume
+gem install semalume
+semalume data install json
+semalume data verify
+----
+
+`semalume data install json` downloads the sealed JSON language package and the shared vocabulary into the shared cache and verifies every digest. The cache root resolves in this order: `$SEMALUME_CACHE`, then `$XDG_CACHE_HOME/semalume`, then `~/.cache/semalume`. Runtime commands never access the network; only `semalume data` does (SML 9).
+
+If you work from a checkout of the sibling repositories, `semalume build` produces the same artifacts under `build/artifacts/`:
+
+[source,console]
+----
+cd grammars
+semalume build --roots .. --only languages
+----
+
+== MCP quickstart
+
+Start the MCP server against the shared cache:
+
+[source,console]
+----
+export SEMALUME_CACHE="${SEMALUME_CACHE:-$HOME/.cache/semalume}"
+semalume-rs mcp --cache "$SEMALUME_CACHE" --language json
+----
+
+The server is newline-delimited JSON-RPC 2.0 on stdio. Send `initialize`, then `notifications/initialized`, then MCP `tools/list` and `tools/call`:
+
+[source,jsonl]
+----
+include::../../examples/agents/mcp-session.jsonl[]
+----
+
+Each `tools/call` result carries a text content block plus `structuredContent`. The `tokenize` tool returns a byte-covering token stream; `semantic_tokens` returns the legend and relative-encoded data for the requested position encoding; `cst` answers `info`, `nodeAt`, `leaves`, and `nodes` queries; `diagnostics`, `format` (full, range, on-type), and `hover` use the same model engine as the CLI, LSP, and SMP adapters.
+
+You can also resolve artifacts explicitly instead of from the cache:
+
+[source,console]
+----
+semalume-rs mcp \
+  --grammar build/artifacts/languages/json/json.parg.json \
+  --classification build/artifacts/languages/json/json.smls.json
+----
+
+The MCP server implements `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`, and answers JSON-RPC errors `-32700` (parse error), `-32600` (invalid request), `-32601` (method not found), `-32602` (invalid params), and `-32000` (engine error). Each tool call accepts optional `grammar` and `classification` overrides.
+
+== SMP quickstart
+
+Start the SMP server over the same cache:
+
+[source,console]
+----
+semalume data install theme:github
+semalume-rs smp --cache "$SEMALUME_CACHE" --language json --theme github
+----
+
+A minimal SMP session opens a document, reads tokens and CST leaves, applies a byte edit, and computes a diff against the previous version:
+
+[source,jsonl]
+----
+include::../../examples/agents/smp-session.jsonl[]
+----
+
+Keys in the SMP session:
+
+* `smp/initialize` returns `protocol: "smp"`, `protocolVersion: "1.0.0"`, `transport: "stdio-ndjson"`, the language and entry, the capability object, and limits (`maxEmbeddedDepth` 4, `historyVersions` 16).
+* `smp/model` returns the `semalume.model-graph` document (artifact, theme, profile, vocabulary version, formatting model, revision, documents) and its dependency list.
+* `smp/open`, `smp/change`, and `smp/close` manage document lifecycle. Changes are `{start, end, text}` byte edits with a version; a stale version is rejected without mutating the document.
+* `smp/tokens`, `smp/semanticTokens`, `smp/cst`, `smp/diagnostics`, `smp/hover`, and `smp/symbols` are pure model queries over the open documents.
+* `smp/diff` compares retained history versions (the last 16) or a supplied `fromText`, returning the edit span and semantic-token edits.
+* `smp/subscribe` and `smp/unsubscribe` emit ordered `smp/event` notifications; `smp/batch` runs requests atomically when `transaction` is true and rolls back on failure; `smp/invalidate` bumps the revision and clears the content-addressed memo.
+
+The full method table, result shapes, and error codes (`-32001` unknown document, `-32002` unknown version) are in SML 10.
+
+== Workspace index and symbols
+
+Export a scope-aware index for a directory of source files as SCIP JSON or LSIF 0.4:
+
+[source,console]
+----
+semalume-rs index \
+  --grammar build/artifacts/languages/json/json.parg.json \
+  --classification build/artifacts/languages/json/json.smls.json \
+  --dir src --format scip --output index.scip.json
+----
+
+`--format scip` (the default) emits SCIP-style JSON with distinct ids for shadowed symbols; `--format lsif` emits an LSIF 0.4 producer graph. Over SMP, the same index answers `smp/workspaceSymbols`, `smp/definition`, `smp/references`, and `smp/rename` across open documents (SML 10).
+
+== Position encodings and diagnostics
+
+Every position and length is expressed in the negotiated encoding: `utf-8` bytes, `utf-16` code units (the default), or `utf-32` scalar values. An astral character measures 4, 2, and 1 respectively. `smp/tokens` accepts a `range` in byte offsets and returns range-encoded semantic data; `smp/semanticTokens` selects `full`, `range`, or `delta` mode.
+
+Diagnostics are source-ordered and carry `code`, `severity`, `message`, and line and column, with byte offsets in SMP and LSP ranges in the LSP adapter. Recovery keeps malformed input tokenized with explicit recovered or invalid spans (SML 7).
+
+== Verify the protocol receipts
+
+The LSP and SMP conformance suites record machine-readable receipts under `grammars/receipts/`: `lsp-conformance.json` and `smp-conformance.json`. Both record the protocol target, the check and pass counts, per-language coverage, and per-check results. The https://www.semalume.org/status/[status page] publishes the live receipt summary. See https://semalume.github.io/docs/documents/guides/reference/lsp-compatibility.html[LSP compatibility and capability tiers] for the conformance matrix and LSP version policy.
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/10/document.html[SML 10 — Protocols] and https://semalume.github.io/docs/documents/7/document.html[SML 7 — Syntax stream, lossless CST, and diagnostics].
+* Editor integration: https://semalume.github.io/docs/documents/guides/getting-started/editors-and-ides.html[Editors and IDEs quickstart].
+* Language data and artifacts: https://www.semalume.org/data/[Data registry].
+* Use-case context: https://www.semalume.org/use-cases/#ai-and-code-intelligence[AI coding agents and code intelligence].
+* API reference: https://github.com/semalume/semalume-rs[semalume-rs README].

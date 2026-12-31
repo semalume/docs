@@ -1,0 +1,140 @@
+= Migrating from TextMate and VS Code
+:docnumber: GS-10
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Migrating from TextMate and VS Code
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide maps TextMate grammars, scope selectors, `.tmTheme` and VS Code theme files, and editor semantic tokens to Semalume concepts, and states the available importers and limits. The normative contracts are SML 3 (themes), SML 5 (vocabulary), SML 10 (protocols), and SML 14 (provenance). Terminology follows SML 1.
+
+== Concept mapping
+
+[cols="2,3,3",options="header"]
+|===
+| TextMate or VS Code concept | Semalume concept | Notes
+
+| TextMate grammar (`.tmLanguage`)
+| PARG grammar (`.parg`) and `.smls` semantics source
+| No grammar transpiler exists. TextMate grammars are line-local regex matches with a carried scope stack; PARG grammars describe language structure and expose a lossless CST.
+
+| Scope selector (`keyword.control.js`)
+| Vocabulary role plus modifiers through `grammars/mapping/ecosystem/textmate-scopes.tsv`
+| Exact match first, then longest dotted prefix. Descendant selectors use the last component; leading `-` exclusion markers are stripped.
+
+| `.tmTheme` XML plist or VS Code theme JSON
+| `.slt` theme source compiled to `semalume.theme`
+| Imported with `themes/tools/import_tmtheme.rb`; VS Code `include` chains are merged.
+
+| `semanticTokenColors` (VS Code)
+| Semantic roles plus modifiers in a `.slt` theme
+| Not imported automatically; reported in the lossy-import report.
+
+| Editor extension semantic tokens and theme
+| LSP 3.18 semantic tokens (3.19 gated extensions) with a Semalume theme
+| The reference VS Code client is `semalume-rs/editors/vscode`; semantic tokens carry roles and modifiers only, never colours.
+
+| Theme class colours and token CSS
+| Resolved style expression projected to each medium
+| One presentation model feeds HTML plus CSS, ANSI, LaTeX, PDF, DOCX, and editor tokens (SML 8).
+|===
+
+== Map TextMate scopes to roles
+
+The mapping table and mapper live in the grammar registry:
+
+[source,console]
+----
+ruby grammars/tools/ecosystem/textmate_scopes.rb \
+  --input grammars/fixtures/ecosystem/textmate/scopes.txt \
+  --output build/receipts/textmate-scopes.json
+----
+
+The tool emits a deterministic `semalume.ecosystem-map` report with per-selector entries (`selector`, `matched`, `role`, `modifiers`) and counts of mapped and unmapped selectors. Representative mappings:
+
+[cols="2,2",options="header"]
+|===
+| TextMate scope | Semalume role
+
+| `comment.block.documentation`
+| `comment.documentation`
+
+| `storage`
+| `keyword.declaration`
+
+| `constant.numeric.integer`
+| `number.integer`
+
+| `string.interpolated`
+| `string.interpolation`
+
+| `variable.parameter`
+| `entity.name.variable`
+
+| `support.function`
+| `entity.name.builtin`
+
+| `punctuation.separator`
+| `punctuation.delimiter`
+
+| `markup.bold`
+| `markup.emphasis.strong`
+
+| `invalid.illegal`
+| `invalid`
+|===
+
+Selectors that do not map are listed as unmapped rather than silently dropped; extend the table when a recurring scope has a clear canonical role, or map to the closest role and record the decision.
+
+== Import a theme
+
+[source,console]
+----
+# TextMate .tmTheme XML plist
+ruby themes/tools/import_tmtheme.rb --input theme.tmTheme --id tmtheme.mytheme \
+  --license MIT --attribution "My Theme (MIT)" \
+  --vocabulary grammars/vocabulary/semalume-vocabulary.json \
+  --report build/receipts/tmtheme-import.json
+
+# VS Code theme JSON (tokenColors; include chains are merged automatically)
+ruby themes/tools/import_tmtheme.rb --input mytheme.json --id vscode.mytheme \
+  --license MIT --vocabulary grammars/vocabulary/semalume-vocabulary.json \
+  --report build/receipts/vscode-import.json
+----
+
+Rules are resolved per role by scope specificity and rule order (longest matching mapping prefix, later rule wins), merging declarations. The importer reports lossiness instead of dropping constructs silently: stderr warnings and an optional `semalume.theme-import-report` JSON manifest (`--report`) with a `.lossy` flag and per-bucket counts, examples, and reasons for skipped selectors, unmapped scopes, discarded descendant-scope contexts, unsupported colour values, defaulted base colours, and unimported VS Code `semanticTokenColors`. The importer derives the theme palette from the colours actually used and requires a provenance license and attribution (also `--upstream`, `--upstream-version`, `--extracted-at`).
+
+Validate the imported theme with the contrast, schema, checksum, and snapshot gates described in https://semalume.github.io/docs/documents/guides/getting-started/themes-and-accessibility.html[Themes and accessibility].
+
+== Migrate an editor integration
+
+Editors that currently run a TextMate grammar or a tree-sitter query can move their semantic highlighting and navigation to the Semalume LSP adapter:
+
+. Install the engine and load language packages (SML 9).
+. Start `semalume-rs lsp` for a single language or `--workspace semalume.workspace.json` for a multi-language workspace.
+. Request semantic tokens (`full`, `delta`, `range`), diagnostics, formatting, symbols, navigation, and call hierarchy from the server.
+. Ship a `.slt` theme selected independently of the grammar.
+
+The minimal VS Code client in https://github.com/semalume/semalume-rs/tree/main/editors/vscode[`semalume-rs/editors/vscode`] shows the settings and workspace-manifest wiring; see https://semalume.github.io/docs/documents/guides/getting-started/editors-and-ides.html[Editors and IDEs] for the protocol details.
+
+== Limits
+
+* There is no TextMate grammar or VS Code grammar converter. TextMate grammars match line by line with a scope stack and `begin`/`end`/`while` patterns; PARG grammars model language structure and provide a lossless CST. Porting requires authoring a grammar and semantics source.
+* TextMate scopes are syntactic and often carry language or context suffixes (`keyword.control.js`). Semalume roles are semantic and language-neutral; the mapper uses exact then longest-prefix matching, so language-specific refinements usually land on the same canonical role.
+* Context-scoped descendant selectors, injections, and `captures` semantics have no direct role equivalent; the mapper strips descendant context to the last component and the importer reports skipped descendant-scope rules.
+* VS Code `semanticTokenColors` and semantic token modifiers are not imported automatically; model them as role and modifier selectors in a `.slt` theme.
+* `.tmTheme` and VS Code themes can express placeholder or computed colours (`var(...)`, named colours, `hsl()`); unsupported values are dropped to the base colour and reported.
+* Theme import is lossy where the incumbent model is scope-based; the canonical theme is role-based. Legacy CSS class names are not the canonical model.
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/3/document.html[SML 3 — The Semalume theme language], https://semalume.github.io/docs/documents/5/document.html[SML 5 — Vocabulary, roles, and modifiers], and https://semalume.github.io/docs/documents/10/document.html[SML 10 — Protocols].
+* Editors: https://semalume.github.io/docs/documents/guides/getting-started/editors-and-ides.html[Editors and IDEs].
+* Related migration guides: https://semalume.github.io/docs/documents/guides/migration/shiki.html[Shiki], https://semalume.github.io/docs/documents/guides/migration/tree-sitter.html[tree-sitter], and https://semalume.github.io/docs/documents/guides/migration/index.html[all migration guides].
+* Use-case context: https://www.semalume.org/use-cases/#editors-and-ides[Editors and IDEs].
