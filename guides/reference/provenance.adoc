@@ -94,7 +94,7 @@ semalume data verify
 
 == Verify a published release
 
-Every GitHub release publishes the built artifacts with `SHA256SUMS`, an `*.spdx.json` SBOM when the repository dependency graph provides one, and GitHub artifact attestations (Sigstore) over the uploaded release files. Verify what you downloaded before installing. Replace `<version>` with the authoritative version reported by the runtime itself, not a value hard-coded in documentation:
+Every GitHub release publishes the built artifacts with `SHA256SUMS`, an `*.spdx.json` SBOM when the repository dependency graph provides one, and GitHub artifact attestations (Sigstore bundles with the SLSA build provenance predicate `https://slsa.dev/provenance/v1`) over the release files, `SHA256SUMS`, and the SBOM; the packaged crate is attested before it is pushed to crates.io. A release provenance gate verifies the checksums and every asset attestation when a release is published, weekly, and on demand, failing on missing or invalid attestations. Verify what you downloaded before installing. Replace `<version>` with the authoritative version reported by the runtime itself, not a value hard-coded in documentation:
 
 [source,console]
 ----
@@ -106,10 +106,35 @@ gh attestation verify semalume-<version>-<target>.tar.gz --repo semalume/semalum
 gh attestation verify semalume-<version>-x86_64-linux.gem --repo semalume/semalume-ruby
 gh attestation verify semalume-<version>-cp312-cp312-manylinux_x86_64.whl --repo semalume/semalume-py
 gh attestation verify semalume-<version>.tgz --repo semalume/semalume-ts
+gh attestation verify semalume-<version>.crate --repo semalume/semalume-rs
+gh attestation verify SHA256SUMS --repo semalume/semalume-rs
 
 # Inspect the published SBOM (SPDX JSON)
 jq '.packages[].name' semalume-rs.spdx.json
+
+# Verify the canonical data bundle (grammars + themes)
+(cd semalume-data && sha256sum -c SHA256SUMS)
+gh attestation verify semalume-data/manifest.json --repo semalume/grammars
+gh attestation verify semalume-data/registry/index.json --repo semalume/grammars
+gh attestation verify semalume-data/registry/bundles/<bundle_version>.tar.gz --repo semalume/grammars
 ----
+
+=== Reproducible builds
+
+Release builds are reproducible where the toolchain allows, and the limits are documented rather than assumed:
+
+* **Rust binaries (`semalume-rs`)** — Rust 1.100.1 pinned, `--locked`, `SOURCE_DATE_EPOCH=0`, `CARGO_INCREMENTAL=0`, `--remap-path-prefix` path normalization, and deterministic `tar.gz`/`zip` archives with sorted entries, fixed mtimes, and uid/gid 0. The release workflow's `reproduce` job rebuilds the Linux and macOS x86_64 archives in fresh jobs and fails unless the bytes match the build outputs. The `publish.yml` workflow attests the `.crate` before pushing it to crates.io.
+* **Canonical data bundle (`grammars`)** — sources are pinned to commits, manifests are canonical JSON, and the bundle tarball is sorted with mtime 0 and uid/gid 0. The weekly `reproducibility.yml` workflow resolves all five source repositories to commits, runs two clean cache-free data builds, and fails unless every file — manifests, checksums, artifacts tree, registry tree, and tarball — is byte-identical. The data manifest records the attestation subjects (manifest, checksums, registry index, bundle manifest, bundle tarball) and the reproducibility workflow as provenance pointers.
+* **Theme packages** — compiled deterministically from `.slt` sources by the same compiler and validated against committed snapshots in `themes` CI; they ship inside the attested canonical data bundle.
+
+Current limitations, recorded so consumers do not over-trust the signal:
+
+* Attestations carry SLSA build-track provenance only. Semalume does not emit SLSA v1.2 source-track provenance or verification summary attestations (VSAs), and does not claim a specific SLSA Build level; hosted-runner isolation is consistent with Build L2/L3 expectations but not third-party assessed.
+* Python wheels, npm tarballs, and native Ruby gems are checksummed and attested but not yet verified bit-reproducible (platform containers and packaging metadata).
+* Rust binary reproducibility is verified between two clean builds on the same pinned GitHub-hosted runner image and toolchain; another distribution or glibc version may differ.
+* `gh attestation verify` fetches attestations online by default; use `gh attestation download` to retain the bundles for offline records.
+
+The organization policy, gate workflow, and per-repository verification commands live in https://github.com/semalume/.github/blob/main/PROVENANCE.md[semalume/.github PROVENANCE.md].
 
 Per-ecosystem provenance and content checks:
 

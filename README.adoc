@@ -167,11 +167,16 @@ owner through each repository's release workflow, not by tools.
 
 Every GitHub release publishes the built artifacts together with
 `SHA256SUMS`, an `*.spdx.json` SBOM (when the repository dependency graph
-provides one), and a GitHub artifact attestation over the uploaded release
-files. Verify what you downloaded before installing. `<version>` below is a
-placeholder; the authoritative version is the one reported by the installed
-runtime (for example `semalume-rs version`), never a value hard-coded in this
-documentation:
+provides one), and GitHub artifact attestations (Sigstore bundles, SLSA build
+provenance predicate `https://slsa.dev/provenance/v1`) over the uploaded
+release files, `SHA256SUMS`, and the SBOM; the packaged crate is attested
+before it is pushed to crates.io. A release provenance gate (the shared
+`verify-release-provenance` workflow called from each runtime repository's
+`provenance.yml`) verifies the checksums and every asset attestation on
+release publication, weekly, and on demand. Verify what you downloaded before
+installing. `<version>` below is a placeholder; the authoritative version is
+the one reported by the installed runtime (for example `semalume-rs version`),
+never a value hard-coded in this documentation:
 
 [source,console]
 ----
@@ -183,10 +188,28 @@ gh attestation verify semalume-<version>-<target>.tar.gz --repo semalume/semalum
 gh attestation verify semalume-<version>-x86_64-linux.gem --repo semalume/semalume-ruby
 gh attestation verify semalume-<version>-cp312-cp312-manylinux_x86_64.whl --repo semalume/semalume-py
 gh attestation verify semalume-<version>.tgz --repo semalume/semalume-ts
+gh attestation verify semalume-<version>.crate --repo semalume/semalume-rs
+gh attestation verify SHA256SUMS --repo semalume/semalume-rs
 
 # Inspect the published SBOM (SPDX JSON)
 jq '.packages[].name' semalume-rs.spdx.json
+
+# Verify the attested canonical data bundle (grammars + themes)
+(cd semalume-data && sha256sum -c SHA256SUMS)
+gh attestation verify semalume-data/manifest.json --repo semalume/grammars
+gh attestation verify semalume-data/registry/bundles/<bundle_version>.tar.gz --repo semalume/grammars
 ----
+
+The Rust binary and the canonical data bundle are reproducible: the release
+workflow rebuilds the Linux and macOS x86_64 archives in fresh jobs and fails
+unless the bytes match, and the grammars `reproducibility.yml` workflow runs
+two clean data builds from pinned commits and requires every file to be
+byte-identical. SLSA coverage is build-track provenance only: the organization
+does not emit SLSA v1.2 source-track provenance or verification summary
+attestations (VSAs), and wheels, npm tarballs and native Ruby gems are not yet
+verified bit-reproducible. The policy, gate, rebuild commands, and limitations
+are documented in
+https://github.com/semalume/.github/blob/main/PROVENANCE.md[semalume/.github PROVENANCE.md].
 
 Per-ecosystem provenance and content checks:
 
