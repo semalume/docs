@@ -320,6 +320,7 @@ module DocsDrift
         rouge = text[/(\d+) extracted from Rouge 5\.1\.0/, 1]&.to_i
         pygments = text[/(\d+) extracted from Pygments 2\.20\.0/, 1]&.to_i
         asciichem = text[/(\d+) extracted from the asciichem/, 1]&.to_i
+        accessible = text[/(\d+) authored Semalume accessible themes/, 1]&.to_i
         derived = parse_number(text[/and (\w+) derived themes/, 1])
         classes = text[/(\d+) theme classes/, 1]&.to_i
 
@@ -331,9 +332,9 @@ module DocsDrift
         expect(classes == 13, "SML 3 must state the 13 Rouge theme classes (got #{classes.inspect})")
 
         if base && rouge && pygments
-          other = asciichem.to_i
+          other = asciichem.to_i + accessible.to_i
           expect(base == rouge + pygments + 1 + other,
-                 "SML 3 base theme arithmetic drift: #{base} != #{rouge} + #{pygments} + 1 metanorma + #{other} asciichem")
+                 "SML 3 base theme arithmetic drift: #{base} != #{rouge} + #{pygments} + 1 metanorma + #{asciichem.to_i} asciichem + #{accessible.to_i} accessible")
         end
         if total && base && derived
           expect(total == base + derived,
@@ -381,7 +382,8 @@ module DocsDrift
           rouge: upstream_counts["rouge"],
           pygments: upstream_counts["pygments"],
           metanorma: upstream_counts["metanorma"],
-          asciichem: upstream_counts["asciichem"]
+          asciichem: upstream_counts["asciichem"],
+          accessible: upstream_counts["semalume"]
         }
         note("themes: #{actual.inspect}; derived=#{derived_ids.inspect}; base=#{base_ids.length}")
 
@@ -397,6 +399,13 @@ module DocsDrift
           expect(text.include?("asciichem"), "SML 3 must mention the asciichem base themes")
         else
           expect(asciichem.nil?, "SML 3 documents asciichem themes that do not exist")
+        end
+        if actual[:accessible].positive?
+          expect(accessible == actual[:accessible],
+                 "SML 3 accessible theme count #{accessible.inspect} != actual #{actual[:accessible]}")
+          expect(text.include?("accessible"), "SML 3 must mention the accessible base themes")
+        else
+          expect(accessible.nil?, "SML 3 documents accessible themes that do not exist")
         end
 
         expected_derived = %w[bold-flavor example-flavor ogc]

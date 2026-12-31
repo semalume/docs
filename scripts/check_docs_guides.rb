@@ -1096,6 +1096,10 @@ module DocsGuides
         expect(themes_guide.include?("#{upstream['asciichem']} extracted from the asciichem brand palette"),
                "themes guide must state #{upstream['asciichem']} themes extracted from the asciichem brand palette")
       end
+      if upstream["semalume"].positive?
+        expect(themes_guide.include?("#{upstream['semalume']} authored Semalume accessible themes"),
+               "themes guide must state #{upstream['semalume']} authored Semalume accessible themes")
+      end
       expect(themes_guide.include?("#{derived} derived themes"), "themes guide must state #{derived} derived themes")
       expect(themes_guide.include?("WCAG 2.1 AA"), "themes guide must state WCAG 2.1 AA")
       expect(themes_guide.include?("4.5"), "themes guide must state the 4.5 contrast gate")
