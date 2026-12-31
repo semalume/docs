@@ -1,0 +1,216 @@
+= Getting started: language authoring and conformance
+:docnumber: GS-5
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Getting started: language authoring and conformance
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide is the getting-started path for language contributors, grammar maintainers, and platform teams adding or porting a language. It covers the source layout, the DSL sources, the build and validation commands, corpus and parity evidence, and the ledger rules that make a language accepted. The normative contracts are SML 2 (semantics language), SML 5 (vocabulary), SML 9 (packages and manifests), SML 13 (conformance, corpora, runtime parity, and benchmarking), and SML 14 (provenance, licensing, and release policy). Terminology follows SML 1.
+
+== Source layout
+
+A language lives in the grammar registry under `languages/<id>/`:
+
+[cols="2,3",options="header"]
+|===
+| Path | Role
+
+| `<id>.parg`
+| PARG grammar DSL source. For the `tokenizer` profile it is materialized at build time from the pinned `parsanol/grammars` commit and is not edited here. For the `parser` profile it is the committed derived lite grammar produced by `semalume-rs tailor`.
+
+| `<id>.smls`
+| Semantics source; binds grammar captures and paths to vocabulary roles and modifiers.
+
+| `<id>.smll`
+| Optional declarative semantic-lint profile.
+
+| `manifest.json`
+| Identity, aliases, filenames, MIME types, entries, capability claims, provenance, grammar source pin, and DSL source references with SHA-256 hashes.
+
+| `corpus/cases.json`, `corpus/corpus.json`
+| Input fixtures and byte-covering golden token streams pinned to the compiled grammar and semantics checksums.
+
+| `corpus/semantic-cases.json`
+| Optional semantic-lint fixtures with expected rule codes.
+
+| `intentional-differences.json`
+| Optional reasoned semantic differences from the pinned Rouge reference.
+|===
+
+Source trees contain DSL sources only. Compiled JSON packages are build outputs under `build/artifacts/`; the validator rejects compiled or retired files in a language directory. The grammar registry layout, manifest schema, and ecosystem mappings are at https://github.com/semalume/grammars[the grammars repository].
+
+== Grammar sources are pinned, not hand-edited
+
+Canonical PARG grammars live in the pinned `parsanol/grammars` repository recorded in `mapping/parsanol-grammars.json`. Materialize them into the gitignored `languages/<id>/<id>.parg` files before building or validating a fresh checkout:
+
+[source,console]
+----
+cd grammars
+ruby tools/parsanol_sync.rb --parsanol ../parsanol/grammars --materialize
+ruby tools/parsanol_sync.rb --parsanol ../parsanol/grammars --check
+----
+
+CI uses the pinned fetch path instead of a sibling checkout:
+
+[source,console]
+----
+ruby tools/parsanol_sync.rb --fetch-pin /tmp/parsanol-grammars --materialize --check
+----
+
+For a language on the `parser` profile, the committed `<id>.parg` is a deterministic projection of the deep grammar under the `.smls` appearance bindings. Produce it with `semalume-rs tailor`; never hand-edit the derived source:
+
+[source,console]
+----
+semalume-rs tailor --language json \
+  --deep-grammar ../parsanol/grammars/grammars/json.parg \
+  --smls languages/json/json.smls \
+  --out-dir /tmp/extracted/json
+ruby tools/tailor_lite_grammar.rb --language json \
+  --deep-grammar ../parsanol/grammars/grammars/json.parg \
+  --semalume-bin ../semalume-rs/target/release/semalume-rs \
+  --artifacts-dir ../build/artifacts --check
+----
+
+== Semantics source
+
+A semantics source is line-oriented and starts with `semalume_semantics "1.0" language <id> {`. It declares exactly one `grammar "<path>" entry "<entry>"` statement and binds captures (`rule`) or capture paths (`path`) to vocabulary roles with optional modifiers:
+
+[source]
+----
+include::../../examples/languages/json-excerpt.smls[]
+----
+
+Every role and modifier must exist in `vocabulary/semalume-vocabulary.json` (vocabulary version 1.0.0 has 90 role definitions and 11 modifier names). Binding errors are line-numbered diagnostics with codes such as `unknown-role`, `unknown-modifier`, `duplicate-binding`, and `unknown-entry` (SML 2). Presentation data never belongs in a grammar or semantics source.
+
+== Semantic-lint profile
+
+A `.smll` source declares source-grounded diagnostics over the lossless CST. Selectors address CST leaves by capture name or path; analysis kinds include `duplicate-declaration`, `unresolved-reference`, `cycle`, `label-pattern`, `duplicate-label`, `extended-type`, and `relation-reference`:
+
+[source]
+----
+include::../../examples/languages/json-excerpt.smll[]
+----
+
+Compile and gate a profile with the semantic-lint compiler and conformance suite:
+
+[source,console]
+----
+ruby tools/compile_semantic_lint.rb \
+  --source languages/express/express.smll \
+  --output ../build/artifacts/languages/express/express.smll.json
+ruby tools/semantic_lint_conformance.rb --all \
+  --bin ../semalume-rs/target/release/semalume-rs \
+  --receipt receipts/semantic-lint-conformance.json --check
+----
+
+== Manifest and provenance
+
+Every manifest carries `kind: "semalume.language"`, `schema_version: "1.0.0"`, identity, entries, `artifacts` source references with `source_hash` values, `capability_tier`, `service_model.capabilities`, and a `provenance` record. A Rouge-derived language records the pinned upstream release, class, file, licenses, attribution, `pygments_notice`, porter, date, and deviations:
+
+[source,json]
+----
+include::../../examples/provenance/provenance.json[]
+----
+
+Rouge is MIT licensed and includes adapted Pygments material under BSD-2-Clause; preserve both notices where they apply. A direct Pygments port records `upstream: "pygments"` and the Pygments version, class, and file. A derived theme inherits its base theme's provenance through `extends`. Provenance fields and notice obligations are specified in SML 14 and summarized in https://semalume.github.io/docs/documents/guides/reference/provenance.html[Provenance and verification].
+
+== Build and validate
+
+Compile the DSL sources and validate the language directory:
+
+[source,console]
+----
+cd grammars
+semalume build --roots .. --only languages
+semalume validate languages/json \
+  --vocabulary vocabulary/semalume-vocabulary.json \
+  --build-dir ../build/artifacts/languages
+----
+
+The same checks are available from the Rust CLI and without the Ruby toolchain:
+
+[source,console]
+----
+semalume-rs validate --language-dir languages/json \
+  --vocabulary vocabulary/semalume-vocabulary.json \
+  --build-dir ../build/artifacts/languages
+----
+
+Validation checks the manifest contract and provenance, source references and hashes, compiled package pairing (grammar checksum and source hash, semantics language and source hash, package index), vocabulary compliance, semantic-lint pairing, and corpus checksum pins and byte-covering invariants. It reports errors and warnings separately, exits non-zero on errors, and never writes to or rebuilds the validated tree (SML 13).
+
+== Corpus, replay, and parity
+
+`corpus/cases.json` holds named inputs and tags (`valid`, `edge`, `recovery`, `utf8`, `crlf`, `embedded`). `corpus/corpus.json` adds the byte-covering golden token stream and pins the compiled grammar and semantics checksums. Build and re-pin the corpus:
+
+[source,console]
+----
+ruby tools/build_corpus.rb --language json \
+  --grammar ../build/artifacts/languages/json/json.parg.json \
+  --classification ../build/artifacts/languages/json/json.smls.json \
+  --semalume-bin ../semalume-rs/target/release/semalume-rs \
+  --cases languages/json/corpus/cases.json \
+  --output languages/json/corpus/corpus.json
+ruby tools/update_corpus_pins.rb --language json
+----
+
+Prove byte-identical replay across the Rust, Ruby, Python, and TypeScript/wasm runtimes:
+
+[source,console]
+----
+ruby tools/replay_runtimes.rb --language json \
+  --semalume-rs ../semalume-rs/target/release/semalume-rs \
+  --ruby-root ../semalume-ruby \
+  --python-root ../semalume-py \
+  --ts-root ../semalume-ts \
+  --receipt ../build/receipts/replay.json
+----
+
+For a Rouge-derived language, prove rendered-style parity against the pinned Rouge 5.1.0 reference:
+
+[source,console]
+----
+ruby tools/validate_render_e2e.rb --language json \
+  --themes-dir ../build/artifacts \
+  --semalume-bin ../semalume-rs/target/release/semalume-rs \
+  --receipt ../build/receipts/render-e2e.json
+----
+
+A language is `ported` only when validation passes, the corpus replays byte-identically on all four runtimes, and end-to-end parity has zero real mismatches with any intentional difference documented and reasoned; recovery differences are recorded separately and are not parity passes (SML 13). Run the repository-wide sweep for validation and replay status:
+
+[source,console]
+----
+ruby tools/final_sweep.rb --root .. --receipt ../build/receipts/final-sweep.json
+----
+
+== Capability tiers and the capability matrix
+
+Every manifest declares all ten service capabilities (`highlighting`, `parser`, `semantic_tokens`, `semantic_overlay`, `semantic_lint`, `diagnostics`, `navigation`, `recovery`, `embedded_languages`, `formatting`) and a derived `capability_tier`: `tokenizer`, `parser`, `lint`, or `semantic`. The published capability matrix reports nine capability keys (`highlighting`, `parser`, `semantic_overlay`, `semantic_lint`, `diagnostics`, `navigation`, `recovery`, `embedded_languages`, `formatting`). Claims are never accepted on trust: `grammars/tools/capability_matrix.rb` derives the published matrix from sources, manifests, and conformance receipts, and CI re-derives it and gates manifest claims against it:
+
+[source,console]
+----
+ruby tools/capability_matrix.rb --check
+----
+
+The tier definitions, capability list, and matrix receipt are described in https://semalume.github.io/docs/documents/guides/reference/lsp-compatibility.html[LSP compatibility and capability tiers]; the live matrix summary is on the https://www.semalume.org/status/[status page].
+
+== Contribution rules
+
+* Work on a branch and open a pull request; stage files explicitly, never with broad stage-all commands.
+* Change the DSL source or tooling, rebuild the compiled packages and corpus, and review the checksum diff; never hand-edit compiled packages, checksums, or goldens to make a check pass.
+* Update the ledger in the same change that supplies the evidence, using only the statuses `pending`, `in-progress`, `partial`, `ported`, `blocked-syntax`, `blocked-license`, and `deprecated`.
+* Never modify or fork a third-party upstream repository; record provenance and license-cleared derived sources inside Semalume repositories.
+* Do not put presentation data in grammar or semantics sources, and do not commit private planning notes or unreviewed drafts.
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/2/document.html[SML 2], https://semalume.github.io/docs/documents/5/document.html[SML 5], https://semalume.github.io/docs/documents/9/document.html[SML 9], https://semalume.github.io/docs/documents/13/document.html[SML 13], and https://semalume.github.io/docs/documents/14/document.html[SML 14].
+* Migration guides: https://semalume.github.io/docs/documents/guides/migration/index.html[Porting from Rouge, Pygments, TextMate, tree-sitter, and Shiki].
+* Use-case context: https://www.semalume.org/use-cases/#language-and-tooling-platforms[Language and tooling platforms].
+* Repository: https://github.com/semalume/grammars[grammars] and https://www.semalume.org/grammars/[grammar registry].

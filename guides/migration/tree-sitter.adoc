@@ -1,0 +1,128 @@
+= Migrating from tree-sitter
+:docnumber: GS-11
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Migrating from tree-sitter
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide maps tree-sitter grammars, nodes, highlight queries, locals, injections, and incremental parsing to Semalume concepts, and states the mapper, evidence, and limits. The normative contracts are SML 2 (semantics language), SML 5 (vocabulary), SML 7 (syntax stream, lossless CST, incremental model, and diagnostics), SML 10 (protocols), SML 11 (embedded languages), and SML 13 (conformance). Terminology follows SML 1.
+
+== Concept mapping
+
+[cols="2,3,3",options="header"]
+|===
+| tree-sitter concept | Semalume concept | Notes
+
+| `grammar.js` parser grammar
+| PARG grammar (`.parg`)
+| No automatic converter. Canonical PARG grammars are authored in `parsanol/grammars`; lite tokenizer grammars are projected from the deep grammar with `semalume-rs tailor`.
+
+| Parse tree node (kind, span)
+| Lossless CST node with id, kind, path, span, roles, modifiers, trivia, recovery, and language
+| The CST is total and reconstructs the input byte for byte (SML 7).
+
+| Highlight query capture (`@function`, `@keyword`)
+| Vocabulary role and modifiers through `grammars/mapping/ecosystem/treesitter-captures.tsv`
+| The mapper converts a `highlights.scm` query into a role compatibility overlay; captures are mapped by exact name then progressively shorter dotted prefixes.
+
+| `locals.scm` scopes and definitions
+| Scope-aware workspace semantic index and optional semantic overlay
+| The engine provides scope-aware definition, references, rename, and symbols over the workspace index; the declarative semantic-overlay capability is tracked in the capability matrix.
+
+| `injections.scm`
+| `embed`, `delegate`, or `literate` declarations in `.smls`
+| Nested languages produce one ordered token stream with exact spans and `language` fields (SML 11).
+
+| Incremental reparse
+| Incremental engine with versioned documents, revision invalidation, windowed incremental tokenization, CST splicing, and memoized diagnostics
+| Reports `incremental`, `full-fallback`, or `memo-hit` mode; behavior is deterministic.
+|===
+
+== Map highlight captures
+
+The tree-sitter capture mapping and mapper live in the grammar registry:
+
+[source,console]
+----
+ruby grammars/tools/ecosystem/treesitter_highlights.rb \
+  --input grammars/fixtures/ecosystem/treesitter/highlights.scm \
+  --output build/receipts/treesitter-highlights.json
+----
+
+The tool parses a highlight query, maps every `@capture` through https://github.com/semalume/grammars/blob/main/mapping/ecosystem/treesitter-captures.tsv[`grammars/mapping/ecosystem/treesitter-captures.tsv`] (exact capture name, then progressively shorter dotted prefixes), extracts node and capture associations from top-level patterns, and reports unmapped captures. The resulting `semalume.ecosystem-map` report is a compatibility overlay for migration; it is not a runtime grammar.
+
+Representative capture mappings:
+
+[cols="2,2",options="header"]
+|===
+| tree-sitter capture | Semalume role
+
+| `@keyword.return`
+| `keyword.control`
+
+| `@function`
+| `entity.name.function`
+
+| `@function.builtin`
+| `entity.name.builtin`
+
+| `@type`
+| `entity.name.type`
+
+| `@variable.parameter`
+| `entity.name.variable`
+
+| `@string.regexp`
+| `string.regexp`
+
+| `@comment.documentation`
+| `comment.documentation`
+|===
+
+Unmapped captures (for example `@debug` in the fixture) are reported rather than guessed; extend the mapping table or assign the closest canonical role with a recorded note (SML 13).
+
+== Migrate an editor from tree-sitter
+
+Tree-sitter in editors usually supplies both the lossless tree and query-based highlighting. A Semalume migration replaces both with one engine surface:
+
+. Install the engine and load compiled language packages (SML 9).
+. Start `semalume-rs lsp` for a single language or `--workspace semalume.workspace.json` for multiple languages (SML 10).
+. Use semantic tokens (`full`, `delta`, `range`) for highlighting, the CST-backed diagnostics and formatting, and the scope-aware workspace index for definition, references, rename, and symbols.
+. Select a `.slt` theme independently; protocol tokens carry roles and modifiers, not colours.
+
+See https://semalume.github.io/docs/documents/guides/getting-started/editors-and-ides.html[Editors and IDEs] and https://semalume.github.io/docs/documents/guides/reference/lsp-compatibility.html[LSP compatibility and capability tiers].
+
+== Compare performance honestly
+
+The competitive benchmark harness measures tree-sitter as a parser baseline alongside Semalume runtimes and other baselines:
+
+[source,console]
+----
+cd grammars
+ruby tools/benchmark_competitive.rb --languages json --iterations 10 --warmup 3 \
+  --require-quiet --out benchmarks/competitive \
+  --receipt receipts/benchmark-competitive.json
+----
+
+Each record labels its `kind` (`parser` for tree-sitter, `highlighter` for Semalume runtimes) and its methodology. Parser-only baselines measure different work from a highlighter; ratios across kinds are recorded under `non_comparable` and are never parity claims. The incremental benchmark (`grammars/tools/incremental_benchmark.rb`) records full versus incremental tokenization, CST, and diagnostic timings beside a tree-sitter-json baseline and labels the baseline as a parser.
+
+== Limits
+
+* There is no tree-sitter grammar-to-PARG converter. PARG grammars are authored, and the canonical deep grammars are maintained in `parsanol/grammars`; lite tokenizer grammars can be projected from a deep grammar with `semalume-rs tailor` and the `.smls` bindings.
+* Highlight queries associate captures with node names; they do not define semantics. The mapper translates capture names through a fixed role table and does not evaluate query predicates (`#match?`, `#eq?`, `#any-of?`), alternations beyond top-level captures, or local-variable logic.
+* `injections.scm` and `locals.scm` are not executed by the mapper. Embedded languages are declared explicitly with `embed`, `delegate`, or `literate` in a semantics source (SML 11); scope and definition semantics come from the workspace semantic index and, where available, a declarative semantic overlay.
+* Incremental behaviour is conservative and deterministic: windowed incremental tokenization reports `full-fallback` when a change leaves the window, and CST splicing reuses stable node ids. It is not claimed to match tree-sitter's incremental parser algorithm.
+* The semantic-overlay capability is `deferred` in the capability matrix for languages without a declarative overlay artifact; generic token and role navigation is still available through LSP and SMP. Check the current matrix at https://www.semalume.org/status/[Status receipts] and in `grammars/receipts/language-capability-matrix.json`.
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/7/document.html[SML 7 — Syntax stream, lossless CST, and diagnostics], https://semalume.github.io/docs/documents/10/document.html[SML 10 — Protocols], https://semalume.github.io/docs/documents/11/document.html[SML 11 — Embedded languages], and https://semalume.github.io/docs/documents/13/document.html[SML 13 — Conformance and benchmarking].
+* Related migration guides: https://semalume.github.io/docs/documents/guides/migration/textmate.html[TextMate and VS Code], https://semalume.github.io/docs/documents/guides/migration/shiki.html[Shiki], and https://semalume.github.io/docs/documents/guides/migration/index.html[all migration guides].
+* Use-case context: https://www.semalume.org/use-cases/#editors-and-ides[Editors and IDEs] and https://www.semalume.org/use-cases/#ai-and-code-intelligence[AI coding agents].

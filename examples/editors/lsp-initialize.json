@@ -1,0 +1,17 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "initialize",
+  "params": {
+    "processId": null,
+    "rootUri": null,
+    "capabilities": {
+      "general": { "positionEncodings": ["utf-16"] },
+      "textDocument": {
+        "semanticTokens": {
+          "requests": { "full": { "delta": true }, "range": true }
+        }
+      }
+    }
+  }
+}

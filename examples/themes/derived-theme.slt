@@ -1,0 +1,14 @@
+semalume_theme "docs-flavor" {
+  extends "metanorma"
+  named_style "strong" {
+    foreground "#aa0000"
+    bold true
+  }
+  selector "keyword.constant" {
+    named "strong"
+  }
+  selector "string.quoted.double" {
+    font_family "monospace"
+    underline true
+  }
+}

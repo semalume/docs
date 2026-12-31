@@ -1,0 +1,20 @@
+semalume_semantics "1.0" language json {
+  grammar "json.parg" entry "main"
+
+  # Structural punctuation
+  rule lbrace -> scope punctuation
+  rule rbrace -> scope punctuation
+  rule colon -> scope punctuation
+  rule comma -> scope punctuation
+
+  # Object keys vs string values
+  rule key_string -> scope entity.name.label
+  rule string_open -> scope string.quoted.double
+  rule string_close -> scope string.quoted.double
+  rule string_content -> scope string.quoted.double
+  rule string_escape -> scope string.escape
+
+  # Numbers and literal constants
+  rule number_integer -> scope number.integer
+  rule keyword_constant -> scope keyword.constant
+}

@@ -1,0 +1,117 @@
+= Getting started: themes and accessibility
+:docnumber: GS-6
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Getting started: themes and accessibility
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide is the getting-started path for theme authors, accessibility reviewers, and product teams selecting themes. It covers the theme DSL, derived flavor themes, the build and validation commands, the WCAG 2.1 AA contrast gate and its exception policy, and theme importers. The normative contracts are SML 3 (theme language and package) and SML 8 (presentation model and media projections). Terminology follows SML 1.
+
+== Theme registry at a glance
+
+A theme is a `.slt` source compiled into a checksummed `semalume.theme` package. The registry has 78 theme sources: 75 base themes — 25 extracted from Rouge 5.1.0 (13 theme classes and light/dark variants), 49 extracted from Pygments 2.20.0 styles, and the `metanorma` document theme — and 3 derived themes: `example-flavor` and `bold-flavor` extending `github`, and `ogc` extending `metanorma`.
+
+Themes are presentation data. They never change classification, token boundaries, or grammars; a theme change changes rendered output only (SML 1, SML 3).
+
+== Author a theme
+
+A base theme source declares identity, palette, base style, media settings, selectors, and provenance. Selectors map vocabulary roles and optional modifiers to a style expression over the full text property set (`foreground`, `background`, `highlight`, `bold`, `italic`, `underline`, `overline`, `strikethrough`, `superscript`, `subscript`, `font_family`, `font_style`, `font_weight`, `font_width`, and `named`). Named styles compose reusable expressions and expand before inline properties.
+
+Style resolution precedence, shared by every backend:
+
+. theme fallback style;
+. selectors along the vocabulary parent-role chain from root to leaf, with modifier-specific selectors winning per role;
+. for a derived theme, overwritten named styles and selector or modifier overrides win over the base theme's resolved selectors;
+. named styles expand before inline properties.
+
+A derived flavor theme starts with `extends "<base-theme>"` and overrides named styles, selectors, modifiers, aliases, or fallback. Compilation merges the base deterministically into a complete package that records `extends` and inherits the base provenance:
+
+[source]
+----
+include::../../examples/themes/derived-theme.slt[]
+----
+
+Derived-theme cycles and missing bases are compile errors; only one base is supported.
+
+== Build themes
+
+Compile every theme source from the workspace root:
+
+[source,console]
+----
+cd themes
+semalume build --roots .. --only themes
+----
+
+Compiled packages are written to `build/artifacts/themes/<id>.smlt.json` with a theme build index in `build/artifacts/index.json`. Compiled packages are build outputs; source trees never contain compiled JSON.
+
+== Validate themes and contrast
+
+Run the same validation gate as CI, including the WCAG 2.1 AA contrast gate at 4.5:1:
+
+[source,console]
+----
+cd themes
+ruby tools/validate_themes.rb \
+  --themes-dir ../build/artifacts \
+  --vocabulary ../grammars/vocabulary/semalume-vocabulary.json \
+  --contrast-gate 4.5 --assets-dir dist --out-dir dist/validation
+----
+
+`validate_themes.rb` checks strict schema validity, canonical checksum verification, media and light/dark variant coverage, palette swatches, resolved WCAG 2.1 AA contrast in HTML and print media, and snapshot consistency. It writes per-theme receipts and `dist/validation/summary.json` (kind `semalume.theme-validation`) recording `contrast_standard: "WCAG 2.1 AA"`, `contrast_gate: 4.5`, the theme count, exceptions, and pass flags.
+
+The validation gate treats contrast as follows:
+
+* Contrast is evaluated for every vocabulary role against the effective page background (a selector background, else the theme base or print page background, else white) in HTML and print media; the gate is 4.5:1 by default.
+* First-party themes (`metanorma` and `ogc`, which extends it) meet WCAG 2.1 AA with no contrast exceptions.
+* Imported Rouge and Pygments themes preserve upstream colours verbatim for provenance fidelity; they are not WCAG-tuned and carry explicit per-theme exclusions in `validation/contrast-allowlist.json` with a documented policy and plan.
+* Derived flavors inherit their base theme's exceptions.
+* A new violation fails CI. A role that is later fixed leaves a stale allowlist entry that also fails CI, so the allowlist cannot drift.
+
+Regenerate deterministic projection snapshots (CSS, ANSI, print, and self-contained HTML previews) and run the flavor and importer tests:
+
+[source,console]
+----
+ruby tools/build_snapshots.rb --semalume-rs ../semalume-rs/target/release/semalume-rs
+ruby tools/validate_flavors.rb
+ruby tools/test_theme_importers.rb --vocabulary ../grammars/vocabulary/semalume-vocabulary.json
+----
+
+The validation receipt is a contrast check, not a full accessibility certification. The committed receipts and previews live under `themes/dist/validation/` and `themes/dist/preview/` in the https://github.com/semalume/themes[themes repository].
+
+== Import a theme from another ecosystem
+
+Convert external theme formats into `.slt` sources through the shared role mappings, with lossy constructs reported rather than dropped silently:
+
+[source,console]
+----
+# TextMate .tmTheme XML plist
+ruby tools/import_tmtheme.rb --input theme.tmTheme --id tmtheme.mytheme \
+  --license MIT --attribution "My Theme (MIT)" \
+  --vocabulary ../grammars/vocabulary/semalume-vocabulary.json
+
+# VS Code theme JSON (tokenColors; include chains are merged automatically)
+ruby tools/import_tmtheme.rb --input mytheme.json --id vscode.mytheme \
+  --license MIT --vocabulary ../grammars/vocabulary/semalume-vocabulary.json
+
+# Prism CSS theme
+ruby tools/import_prism.rb --input prism-mytheme.css --id prism.mytheme \
+  --license MIT --vocabulary ../grammars/vocabulary/semalume-vocabulary.json
+----
+
+Both importers accept `--out-dir`, `--name`, `--mapping`, `--upstream`, `--upstream-version`, `--extracted-at`, `--report PATH`, and `--id`. Pass `--report PATH` to emit a `semalume.theme-import-report` JSON manifest with a `.lossy` flag and per-bucket counts, examples, and reasons for skipped selectors, unmapped scopes or tokens, discarded descendant contexts, unsupported colour values, defaulted base colours, and unimported VS Code `semanticTokenColors`. See https://semalume.github.io/docs/documents/guides/migration/textmate.html[Migrating from TextMate and VS Code].
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/3/document.html[SML 3 — The Semalume theme language] and https://semalume.github.io/docs/documents/8/document.html[SML 8 — Presentation model and media projections].
+* Publishing themes in Metanorma: https://semalume.github.io/docs/documents/guides/getting-started/technical-publishing.html[Technical publishing and Metanorma].
+* Theme importers: https://semalume.github.io/docs/documents/guides/migration/pygments.html[Migrating from Pygments], https://semalume.github.io/docs/documents/guides/migration/rouge.html[Migrating from Rouge], and https://semalume.github.io/docs/documents/guides/migration/shiki.html[Migrating from Shiki].
+* Use-case context: https://www.semalume.org/use-cases/#language-and-tooling-platforms[Language and tooling platforms].
+* Live registry: https://www.semalume.org/themes/[Theme registry].

@@ -1,0 +1,177 @@
+= Semalume documentation: task-oriented navigation
+:docnumber: GS-0
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Semalume documentation: task-oriented navigation
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide is the task-oriented entry point to the Semalume documentation. It complements the normative SML 1–14 specification series by routing readers by audience and task to a getting-started guide, a migration guide, and the clauses that define the contract. Terminology follows SML 1.
+
+== Choose by audience
+
+The getting-started guides mirror the audience paths of the https://www.semalume.org/use-cases/[Semalume use cases] page. Each guide links to runnable examples that are syntax-checked and validated in the documentation build.
+
+[cols="2,2,2,2",options="header"]
+|===
+| Audience and use case | Getting-started guide | Normative specifications | Website
+
+| AI coding agents and code intelligence (MCP, SMP, workspace index)
+| https://semalume.github.io/docs/documents/guides/getting-started/ai-and-code-intelligence.html[AI agents quickstart]
+| SML 10, SML 7, SML 6
+| https://www.semalume.org/use-cases/#ai-and-code-intelligence[AI coding agents]
+
+| Editors and IDEs (LSP 3.18/3.19, diagnostics, formatting)
+| https://semalume.github.io/docs/documents/guides/getting-started/editors-and-ides.html[Editors and IDEs quickstart]
+| SML 10, SML 7, SML 4, SML 8
+| https://www.semalume.org/use-cases/#editors-and-ides[Editors and IDEs]
+
+| Documentation and developer portals (build-time, Ruby, wasm)
+| https://semalume.github.io/docs/documents/guides/getting-started/docs-and-developer-portals.html[Docs sites quickstart]
+| SML 1, SML 6, SML 8, SML 9
+| https://www.semalume.org/use-cases/#docs-and-developer-portals[Documentation portals]
+
+| Technical publishing and standards (HTML, PDF, DOCX, LaTeX, Metanorma)
+| https://semalume.github.io/docs/documents/guides/getting-started/technical-publishing.html[Publishing quickstart]
+| SML 12, SML 8, SML 3, SML 14
+| https://www.semalume.org/use-cases/#technical-publishing[Technical publishing]
+
+| Language and tooling platforms (authoring, corpora, conformance)
+| https://semalume.github.io/docs/documents/guides/getting-started/language-and-tooling-platforms.html[Language authoring quickstart]
+| SML 2, SML 5, SML 9, SML 13, SML 14
+| https://www.semalume.org/use-cases/#language-and-tooling-platforms[Language platforms]
+
+| Theme and accessibility workflow
+| https://semalume.github.io/docs/documents/guides/getting-started/themes-and-accessibility.html[Themes quickstart]
+| SML 3, SML 8
+| https://www.semalume.org/themes/[Theme registry]
+|===
+
+== Choose by task
+
+[cols="2,3,2",options="header"]
+|===
+| Task | Start with | Contract
+
+| Highlight code in a browser or worker
+| https://semalume.github.io/docs/documents/guides/getting-started/docs-and-developer-portals.html[Docs sites and wasm] (TypeScript/wasm runtime or `BundleLoader`)
+| SML 8, SML 9
+
+| Generate HTML and scoped CSS at build time
+| https://semalume.github.io/docs/documents/guides/getting-started/docs-and-developer-portals.html[Docs sites and wasm] (`semalume-rs render-html`, `semalume-rs css`) and https://semalume.github.io/docs/documents/guides/getting-started/technical-publishing.html[Publishing]
+| SML 8, SML 12
+
+| Serve semantic tokens, diagnostics, and navigation to an editor
+| https://semalume.github.io/docs/documents/guides/getting-started/editors-and-ides.html[Editors and IDEs] (`semalume-rs lsp`)
+| SML 10
+
+| Expose tokens, lossless CST, diagnostics, formatting, and hover to an agent
+| https://semalume.github.io/docs/documents/guides/getting-started/ai-and-code-intelligence.html[AI agents] (`semalume-rs mcp`, `semalume-rs smp`, `semalume-rs index`)
+| SML 10, SML 7
+
+| Render code to PDF, DOCX, LaTeX, or ANSI
+| https://semalume.github.io/docs/documents/guides/getting-started/technical-publishing.html[Technical publishing]
+| SML 8
+
+| Integrate Semalume with Metanorma documents and flavors
+| https://semalume.github.io/docs/documents/guides/getting-started/technical-publishing.html[Technical publishing]
+| SML 12
+
+| Add a language, port a lexer, and prove conformance
+| https://semalume.github.io/docs/documents/guides/getting-started/language-and-tooling-platforms.html[Language authoring and conformance]
+| SML 2, SML 9, SML 13, SML 14
+
+| Author a derived theme, check WCAG contrast, import a theme
+| https://semalume.github.io/docs/documents/guides/getting-started/themes-and-accessibility.html[Themes and accessibility]
+| SML 3, SML 8
+
+| Check LSP 3.18/3.19 compatibility and language capability tiers
+| https://semalume.github.io/docs/documents/guides/reference/lsp-compatibility.html[LSP compatibility and capability tiers]
+| SML 10, SML 13
+
+| Verify a release artifact, checksum, SBOM, or provenance attestation
+| https://semalume.github.io/docs/documents/guides/reference/provenance.html[Provenance and verification]
+| SML 14, SML 9
+
+| Migrate from another highlighter or parser
+| https://semalume.github.io/docs/documents/guides/migration/index.html[Migration guides]
+| SML 1, SML 13, SML 14
+|===
+
+== Migration guides
+
+[cols="2,3",options="header"]
+|===
+| Incumbent | Migration guide
+| Pygments | https://semalume.github.io/docs/documents/guides/migration/pygments.html[Migrating from Pygments]
+| Rouge | https://semalume.github.io/docs/documents/guides/migration/rouge.html[Migrating from Rouge]
+| TextMate and VS Code themes and scopes | https://semalume.github.io/docs/documents/guides/migration/textmate.html[Migrating from TextMate and VS Code]
+| tree-sitter | https://semalume.github.io/docs/documents/guides/migration/tree-sitter.html[Migrating from tree-sitter]
+| Shiki | https://semalume.github.io/docs/documents/guides/migration/shiki.html[Migrating from Shiki]
+|===
+
+== Reference guides
+
+* https://semalume.github.io/docs/documents/guides/reference/lsp-compatibility.html[LSP 3.18/3.19 compatibility and language capability tiers] — the baseline protocol surface, capability-gated 3.19 extensions, and the tokenizer, parser, lint, and semantic tiers.
+* https://semalume.github.io/docs/documents/guides/reference/provenance.html[Provenance, licensing, and release verification] — the source-to-artifact checksum chain, notice obligations, and SLSA and provenance verification steps.
+* https://semalume.github.io/docs/documents/guides/reference/standards-alignment.html[Standards alignment] — the standards and specifications Semalume conforms to or cites.
+
+== Normative specification series
+
+The SML 1–14 series is the single canonical specification. The guides summarize and route; the specifications define the requirements.
+
+* https://semalume.github.io/docs/documents/1/document.html[SML 1 — Architecture, terminology, and model layers]
+* https://semalume.github.io/docs/documents/2/document.html[SML 2 — The Semalume semantics language and package]
+* https://semalume.github.io/docs/documents/3/document.html[SML 3 — The Semalume theme language and package]
+* https://semalume.github.io/docs/documents/4/document.html[SML 4 — The Semalume formatting language and package]
+* https://semalume.github.io/docs/documents/5/document.html[SML 5 — Vocabulary, roles, and modifiers]
+* https://semalume.github.io/docs/documents/6/document.html[SML 6 — The semantic stream model and serialization]
+* https://semalume.github.io/docs/documents/7/document.html[SML 7 — The syntax stream, lossless CST, and diagnostics]
+* https://semalume.github.io/docs/documents/8/document.html[SML 8 — The presentation model and media projections]
+* https://semalume.github.io/docs/documents/9/document.html[SML 9 — Packages, manifests, build layout, and data distribution]
+* https://semalume.github.io/docs/documents/10/document.html[SML 10 — Protocols: LSP 3.18/3.19 and SMP]
+* https://semalume.github.io/docs/documents/11/document.html[SML 11 — Embedded languages and multilingual streams]
+* https://semalume.github.io/docs/documents/12/document.html[SML 12 — Metanorma integration profile]
+* https://semalume.github.io/docs/documents/13/document.html[SML 13 — Conformance, corpora, runtime parity, and benchmarking]
+* https://semalume.github.io/docs/documents/14/document.html[SML 14 — Provenance, licensing, and release policy]
+
+== Live evidence and website entry points
+
+* https://www.semalume.org/why-semalume/[Why Semalume] — positioning and comparison against highlighter and parser incumbents.
+* https://www.semalume.org/use-cases/[Use cases] — the audience paths mirrored by the getting-started guides.
+* https://www.semalume.org/playground/[Playground] — browser playground for languages, themes, and diagnostics.
+* https://www.semalume.org/status/[Status receipts] — conformance, parity, capability-matrix, and benchmark receipts.
+* https://www.semalume.org/data/[Data registry] — bundles, collections, lockfiles, and registry metadata.
+* https://www.semalume.org/grammars/[Grammar registry] — languages, corpora, and capability tiers.
+* https://www.semalume.org/themes/[Theme registry] — themes, previews, and accessibility validation.
+
+== API references and runtime packages
+
+All four runtimes publish under the single package name `semalume` (SML 14). Version strings in examples are illustrative; the authoritative version is reported by the runtime itself.
+
+[cols="2,2,3",options="header"]
+|===
+| Runtime | Install | API reference
+
+| Rust engine and CLI
+| `cargo add semalume`, `cargo install semalume`
+| https://github.com/semalume/semalume-rs[semalume-rs README] and https://crates.io/crates/semalume[crates.io]
+
+| Ruby compiler, CLI, and runtime
+| `gem install semalume`
+| https://github.com/semalume/semalume-ruby[semalume-ruby README] and https://rubygems.org/gems/semalume[RubyGems]
+
+| Python runtime
+| `pip install semalume`
+| https://github.com/semalume/semalume-py[semalume-py README] and https://pypi.org/project/semalume/[PyPI]
+
+| TypeScript/wasm runtime
+| `npm install semalume`
+| https://github.com/semalume/semalume-ts[semalume-ts README] and https://www.npmjs.com/package/semalume[npm]
+|===

@@ -1,0 +1,139 @@
+= Migration guides: mapping concepts and limits
+:docnumber: GS-7
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Migration guides: mapping concepts and limits
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This index introduces the migration guides for the major highlighter and parser incumbents: Pygments, Rouge, TextMate and VS Code, tree-sitter, and Shiki. Each guide maps incumbent concepts to Semalume concepts, names the importers and mapping tables that exist, and states the limits honestly. The normative contracts are SML 1 (architecture), SML 13 (conformance and parity), and SML 14 (provenance and release policy). Terminology follows SML 1.
+
+== Migration guides
+
+[cols="2,3",options="header"]
+|===
+| Incumbent category | Guide
+
+| Pygments lexers and styles
+| https://semalume.github.io/docs/documents/guides/migration/pygments.html[Migrating from Pygments]
+
+| Rouge lexers and themes
+| https://semalume.github.io/docs/documents/guides/migration/rouge.html[Migrating from Rouge]
+
+| TextMate scopes and themes; VS Code themes
+| https://semalume.github.io/docs/documents/guides/migration/textmate.html[Migrating from TextMate and VS Code]
+
+| tree-sitter grammars, highlight queries, and editors
+| https://semalume.github.io/docs/documents/guides/migration/tree-sitter.html[Migrating from tree-sitter]
+
+| Shiki grammars, themes, and build-time highlighting
+| https://semalume.github.io/docs/documents/guides/migration/shiki.html[Migrating from Shiki]
+|===
+
+The https://www.semalume.org/why-semalume/[Why Semalume] page compares the same incumbent categories at a product level.
+
+== Concept mapping
+
+[cols="2,3,3",options="header"]
+|===
+| Incumbent concept | Semalume concept | Contract
+
+| Lexer, grammar, or parser
+| PARG grammar source (`.parg`) with its compiled PARG artifact, plus a `.smls` semantics source binding captures and paths to roles
+| PN 1, PN 2, SML 2
+
+| Token type, scope name, or highlight capture
+| Vocabulary role with optional modifiers, from the shared `semalume.vocabulary` (90 roles and 11 modifiers in version 1.0.0)
+| SML 5
+
+| Style rule, theme, or color scheme
+| `.slt` theme source compiled to a `semalume.theme` package; derived flavors use `extends`
+| SML 3, SML 8
+
+| Formatter or HTML backend
+| Media projection of `semalume.presentation`: HTML plus CSS, ANSI, LaTeX, PDF, DOCX, editor semantic tokens
+| SML 8, SML 12
+
+| Parse tree or AST
+| Lossless CST with node ids, kinds, paths, spans, roles, modifiers, trivia, and recovery
+| SML 7, SML 11
+
+| Editor semantic tokens
+| LSP semantic tokens (legend and relative data) or SMP token queries; semantic data only, never appearance
+| SML 10
+
+| Upstream attribution and license
+| Machine-readable provenance record in the language manifest or compiled theme, with checksum chain
+| SML 14
+
+| Conformance or test expectations
+| Byte-covering corpus, cross-runtime replay, and end-to-end rendered-style parity receipts
+| SML 13
+|===
+
+== Existing importers and mapping tables
+
+[cols="2,2,3",options="header"]
+|===
+| Ecosystem | Mapping or tool | What it does
+
+| Rouge tokens
+| `themes/mapping/rouge-tokens.tsv`
+| Maps Rouge token classes to canonical roles; used by the Rouge theme extractor and parity comparator.
+
+| Rouge themes
+| `themes/tools/extract_rouge_themes.rb`
+| Extracts and keeps provenance for themes from the pinned Rouge 5.1.0 release.
+
+| Pygments tokens
+| `themes/mapping/pygments-tokens.tsv`
+| Maps Pygments token types to canonical roles; used by `grammars/tools/pygments_parity.rb`.
+
+| Pygments themes
+| `themes/tools/extract_pygments_themes.rb`
+| Extracts styles from the pinned Pygments 2.20.0 release into `.slt` base themes.
+
+| TextMate scopes
+| `grammars/mapping/ecosystem/textmate-scopes.tsv`, `grammars/tools/ecosystem/textmate_scopes.rb`
+| Maps TextMate scope selectors to roles with exact then longest-prefix matching; emits a deterministic map report.
+
+| TextMate and VS Code themes
+| `themes/tools/import_tmtheme.rb`
+| Imports `.tmTheme` plists and VS Code theme JSON (including `include` chains) into `.slt`, with a lossy-construct report.
+
+| Prism tokens
+| `grammars/mapping/ecosystem/prism-tokens.tsv`, `grammars/tools/ecosystem/prism_lezer.rb`
+| Maps Prism token names to roles.
+
+| Lezer tags
+| `grammars/mapping/ecosystem/lezer-tags.tsv`, `grammars/tools/ecosystem/prism_lezer.rb`
+| Maps Lezer highlight tags to roles.
+
+| tree-sitter highlight captures
+| `grammars/mapping/ecosystem/treesitter-captures.tsv`, `grammars/tools/ecosystem/treesitter_highlights.rb`
+| Maps a `highlights.scm` query's captures to roles and records node/capture associations.
+
+| ANTLR lexer grammars
+| `grammars/mapping/ecosystem/antlr-token-roles.tsv`, `grammars/tools/ecosystem/antlr_lexer.rb`
+| Scaffolds a PARG grammar and semantics source from a lexer `.g4`, with documented deviations.
+
+| Prism CSS themes
+| `themes/tools/import_prism.rb`
+| Imports Prism CSS theme rules into `.slt`.
+|===
+
+== Shared limits
+
+* There is no general-purpose grammar transpiler. A port replaces imperative lexer states or parser grammars with a PARG grammar and `.smls` bindings; the mapping tables translate token types, scopes, and captures to roles, not grammars.
+* PARG is ordered choice, not backtracking regular expressions. Review ambiguous alternatives and add negative cases; copy meaning rather than regex spelling.
+* Roles are semantic, not syntactic. Incumbent token taxonomies can be finer or coarser; map to the closest canonical role and record the decision rather than inventing raw token names.
+* Appearance is separate. Themes map roles to styles and never leak into grammars or semantics; legacy CSS class names are not the canonical theme model.
+* Upstream references are read-only. Do not fork or file issues against third-party repositories; record provenance and license-cleared derived sources inside Semalume repositories (SML 14).
+* Parity is proved on output, not on token names. The Rouge and Pygments comparators compare per-character effective styles through the mapping tables; documented intentional differences require a reason, and recovery differences are recorded separately, not waived (SML 13).
+* Benchmarks compare like with like. Each baseline receipt records its `kind` (`highlighter`, `lexer`, `parser`, or `parser+highlight`) and methodology; a parser baseline is not a tokenizer parity claim.

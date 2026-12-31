@@ -1,0 +1,7 @@
+{"jsonrpc":"2.0","id":1,"method":"smp/initialize","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"smp/model","params":{}}
+{"jsonrpc":"2.0","id":3,"method":"smp/open","params":{"uri":"file:///sample.json","text":"{\"k\": [1, 2], \"m\": true}","version":1}}
+{"jsonrpc":"2.0","id":4,"method":"smp/tokens","params":{"uri":"file:///sample.json"}}
+{"jsonrpc":"2.0","id":5,"method":"smp/cst","params":{"uri":"file:///sample.json","query":"leaves"}}
+{"jsonrpc":"2.0","id":6,"method":"smp/change","params":{"uri":"file:///sample.json","version":2,"changes":[{"start":11,"end":11,"text":", 3"}]}}
+{"jsonrpc":"2.0","id":7,"method":"smp/diff","params":{"uri":"file:///sample.json","fromVersion":1}}

@@ -83,6 +83,12 @@ LutaML specifications::
 
 `sources/`:: source files for the Semalume specifications in Metanorma format.
 `sources/<N>/document.adoc`:: specification number `<N>`.
+`guides/`:: audience getting-started guides, migration guides, and
+compatibility, provenance, and standards references; built and published with
+the specification series. The getting-started guide slugs mirror the website
+use-case paths (`/use-cases/`).
+`examples/`:: runnable, syntax-checked example sources included by the guides
+and validated by `scripts/check_docs_guides.rb`.
 `models/`:: LML model definitions and serialization mappings used by the
 specifications.
 `drafts/`:: earlier draft authoring notes retained for provenance only; not
@@ -117,6 +123,18 @@ sources:
 [source,console]
 ----
 ruby scripts/check_docs_drift.rb --themes-dir ../themes --grammars-dir ../grammars
+----
+
+`scripts/check_docs_guides.rb` verifies the audience guides: guide registration
+in `metanorma.yml`, front matter, include targets, code-block syntax compiled
+with the real Ruby, Python, Node, shell, JSON, XML, YAML, and DSL validators,
+internal and website cross-links, and claims checked against the grammar and
+theme evidence (`lsp-conformance.json`, `smp-conformance.json`,
+`language-capability-matrix.json`, and the theme validation summary):
+
+[source,console]
+----
+ruby scripts/check_docs_guides.rb --themes-dir ../themes --grammars-dir ../grammars
 ----
 
 `scripts/stamp_docs_version.rb --output docs-version.json` writes the source

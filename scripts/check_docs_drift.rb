@@ -142,6 +142,7 @@ module DocsDrift
       @all_adoc_files ||= [
         File.join(@root, "README.adoc"),
         *Dir.glob(File.join(@root, "sources", "*", "document.adoc")),
+        *Dir.glob(File.join(@root, "guides", "**", "*.adoc")),
         *Dir.glob(File.join(@root, "drafts", "**", "*.adoc"))
       ].sort
     end
@@ -470,7 +471,8 @@ module DocsDrift
     def check_tool_references
       check("tool references") do
         text = all_doc_text
-        expect(!text.include?("semalume/grammars/"),
+        stale_text = text.gsub(%r{https://github\.com/semalume/grammars/[^\s\[\]]*}, "")
+        expect(!stale_text.include?("semalume/grammars/"),
                "documentation references stale path semalume/grammars/; the grammar registry paths are grammars/...")
 
         tools = text.scan(%r{(?:grammars|themes)/tools/[A-Za-z0-9_]+\.rb}).uniq.sort

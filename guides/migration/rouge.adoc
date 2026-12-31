@@ -1,0 +1,121 @@
+= Migrating from Rouge
+:docnumber: GS-9
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Migrating from Rouge
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide maps Rouge lexers, token classes, themes, and rendering to Semalume concepts, and states the porting tools, parity evidence, and limits. Rouge 5.1.0 is the pinned reference release (SML 13, SML 14). The normative contracts are SML 2 (semantics language), SML 3 (themes), SML 5 (vocabulary), SML 13 (conformance and parity), and SML 14 (provenance and licensing). Terminology follows SML 1.
+
+== Concept mapping
+
+[cols="2,3,3",options="header"]
+|===
+| Rouge concept | Semalume concept | Notes
+
+| Lexer class (`Rouge::Lexers::JSON`)
+| PARG grammar (`.parg`) plus `.smls` semantics source
+| Ported manually from the lexer semantics; there is no `RegexLexer` transpiler.
+
+| `RegexLexer` states and rules
+| Grammar rules and subgrammars
+| State transitions that change what is recognized become grammar structure; colour-only states become classification bindings.
+
+| Ruby callbacks, `bygroups`, mixins, `detect?`
+| Explicit grammar constructs, bindings, and manifest `detection` hints
+| Arbitrary Ruby callbacks cannot be expressed as declarative grammar; redesign or escalate the port.
+
+| Token class (`Token::Name::Function`)
+| Vocabulary role with optional modifiers
+| Mapped through `themes/mapping/rouge-tokens.tsv`.
+
+| Theme (`Rouge::Themes::Github`)
+| `.slt` theme source compiled to `semalume.theme`
+| 25 of the 75 base themes are Rouge-derived (13 theme classes and light/dark variants).
+
+| `HTMLFormatter` / CSS class output
+| HTML plus CSS projection of `semalume.presentation`
+| `rouge-*` classes are forbidden in Metanorma document XML and intermediates (SML 12); `sl-*` classes are the Semalume HTML prefix.
+
+| Token stream
+| Presentation-neutral semantic token stream and lossless CST
+| Byte-covering, with explicit recovery and invalid spans (SML 6, SML 7).
+|===
+
+== What exists today
+
+* Token mapping: https://github.com/semalume/themes/blob/main/mapping/rouge-tokens.tsv[`themes/mapping/rouge-tokens.tsv`] maps the Rouge token taxonomy to canonical semantic roles.
+* Lexer and theme inventory: https://github.com/semalume/grammars/blob/main/tools/rouge_inventory.rb[`grammars/tools/rouge_inventory.rb`] regenerates lexer ledgers, theme ledgers, the token taxonomy, and a pinned provenance record from the installed Rouge release.
+* Lexer analysis and golden vectors: `grammars/tools/rouge_analyze.rb` and `grammars/tools/rouge_golden.rb` inspect a lexer and record token vectors.
+* Theme extraction: https://github.com/semalume/themes/blob/main/tools/extract_rouge_themes.rb[`themes/tools/extract_rouge_themes.rb`] extracts the 25 Rouge-derived base themes from Rouge 5.1.0 with provenance.
+* End-to-end parity: https://github.com/semalume/grammars/blob/main/tools/validate_render_e2e.rb[`grammars/tools/validate_render_e2e.rb`] renders each golden case with both Rouge and Semalume and compares the effective visual style of every source character across themes.
+
+== Inventory and provenance
+
+Generate the reference ledger from the pinned Rouge release rather than hand-copying a list:
+
+[source,console]
+----
+cd grammars
+ruby tools/rouge_inventory.rb pin -o ../build/receipts/rouge-pin.json
+ruby tools/rouge_inventory.rb lexers -o ../build/receipts/rouge-lexers.tsv
+ruby tools/rouge_inventory.rb themes -o ../build/receipts/rouge-themes.tsv
+ruby tools/rouge_inventory.rb tokens -o ../build/receipts/rouge-tokens.tsv
+----
+
+Every ported language manifest carries a `provenance` record with `upstream: "rouge"`, `upstream_version: "5.1.0"`, the upstream archive checksum, `upstream_class`, `upstream_file`, `upstream_tag`, license `["MIT", "BSD-2-Clause"]`, attribution, `pygments_notice`, `ported_by`, `ported_at`, and `deviations`. Rouge is MIT licensed and contains adapted Pygments material under BSD-2-Clause; preserve both notices (SML 14). The upstream reference is read-only: do not fork or file against third-party repositories.
+
+== Port a lexer
+
+.Analyze the lexer first.
+. Record its states, transitions, regex constructs, callbacks, and token taxonomy. Pick the porting lane: straight regex-state lexers, lexers with tables or modest dynamic rules, and template or engine-delegating lexers that need design or an owner decision.
+
+.Model the language declaratively.
+. Translate regions and recursive constructs into PARG grammar rules. PARG uses ordered choice: place specific boundaries and negative lookaheads before broad catch-alls. Map metadata (`tag`, `title`, `aliases`, `filenames`, `mimetypes`) into the manifest and `detect?` hooks into optional deterministic manifest detection hints.
+
+.Bind roles, not colours.
+. Write `.smls` bindings to vocabulary roles and modifiers. Presentation values never appear in grammar or semantics sources. For embedded templates or engines, use `embed`, `delegate`, or `literate` declarations (SML 11).
+
+.Build evidence.
+. Build the compiled package pair, write corpus cases tagged for `valid`, `edge`, `recovery`, `utf8`, `crlf`, and `embedded`, and generate the golden corpus. Replay it byte-identically across the four runtimes, then run end-to-end parity:
+
+[source,console]
+----
+ruby tools/validate_render_e2e.rb --language json \
+  --themes-dir ../build/artifacts \
+  --semalume-bin ../semalume-rs/target/release/semalume-rs
+----
+
+== Migrate themes
+
+[source,console]
+----
+ruby themes/tools/extract_rouge_themes.rb \
+  --vocabulary grammars/vocabulary/semalume-vocabulary.json
+----
+
+The extractor writes `.slt` base theme sources with provenance, palette entries, named styles, selectors mapped through `themes/mapping/rouge-tokens.tsv`, and `source_token` metadata per selector. Derived flavor themes use `extends "<base>"` and inherit the base provenance. Validate with the contrast and snapshot workflow in https://semalume.github.io/docs/documents/guides/getting-started/themes-and-accessibility.html[Themes and accessibility].
+
+== Parity rules and limits
+
+* Parity is proved on rendered output, not token class names. The comparator parses the HTML and CSS of both pipelines into per-character effective styles and compares `foreground`, `background`, `bold`, `italic`, and `underline` with normalized hex colours and absent booleans treated as false.
+* Visible text must match the input with carriage returns removed; a text difference is a `text-mismatch` failure. Semalume preserves carriage returns in the lossless stream; browsers normalize CRLF.
+* Cases tagged `recovery` are architectural differences. Rouge continues with best-effort regex states; Semalume marks uncovered spans as invalid or recovered. Recovery differences are recorded in the receipt and are not parity passes.
+* Non-recovery style mismatches are accepted only when listed with a reason in the language's `intentional-differences.json`. Intentional differences must describe a semantic improvement or corrected classification, never unexplained drift.
+* Only the 25 base themes with a Rouge counterpart are compared. Pygments-derived base themes, the `metanorma` base theme, and derived themes have no Rouge counterpart and are covered by theme and flavor validation (SML 3, SML 13).
+* Rouge `RegexLexer` callbacks, dynamic rule generation, and template engines do not translate mechanically. Regex lookarounds and backreferences may need grammar redesign; a construct that cannot be expressed yields an honest `blocked-syntax` or `partial` ledger status rather than a false `ported` claim.
+* Rouge formatter options and `rouge-*` CSS classes do not carry over; layout, line numbering, and CSS classes are projection decisions (SML 8, SML 12).
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/2/document.html[SML 2 — Semantics language], https://semalume.github.io/docs/documents/3/document.html[SML 3 — Themes], https://semalume.github.io/docs/documents/13/document.html[SML 13 — Conformance], and https://semalume.github.io/docs/documents/14/document.html[SML 14 — Provenance].
+* Language workflow: https://semalume.github.io/docs/documents/guides/getting-started/language-and-tooling-platforms.html[Language authoring and conformance].
+* Related migration guides: https://semalume.github.io/docs/documents/guides/migration/pygments.html[Pygments], https://semalume.github.io/docs/documents/guides/migration/textmate.html[TextMate and VS Code], and https://semalume.github.io/docs/documents/guides/migration/index.html[all migration guides].
+* Use-case context: https://www.semalume.org/use-cases/#language-and-tooling-platforms[Language and tooling platforms].

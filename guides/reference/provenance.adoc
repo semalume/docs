@@ -1,0 +1,149 @@
+= Reference: provenance, licensing, and release verification
+:docnumber: GS-14
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Reference: provenance, licensing, and release verification
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This reference explains the provenance record, the immutable source-to-artifact checksum chain, the notice obligations for derived material, and the SLSA and provenance verification steps for published packages. The normative contract is SML 14 (provenance, licensing, and release policy) with SML 9 (packages and data distribution) and SML 13 (conformance receipts). Terminology follows SML 1.
+
+== Provenance records
+
+Every language manifest whose language derives from an upstream source carries a `provenance` object; every base theme source declares a `provenance` block that compilation emits into the `semalume.theme` package. A derived theme inherits the base theme's provenance through `extends`; the provenance chain is the derived theme id, its recorded `extends` base, and the base upstream record.
+
+[source,json]
+----
+include::../../examples/provenance/provenance.json[]
+----
+
+[cols="2,3",options="header"]
+|===
+| Field | Meaning
+
+| `upstream`
+| Upstream project identifier, for example `rouge` or `pygments`.
+| `upstream_version`, `upstream_checksum`
+| Pinned upstream release and the SHA-256 of its distribution archive (`sha256:` plus 64 hex digits).
+| `upstream_class`, `upstream_file`, `upstream_tag`
+| Upstream lexer or theme class, source path, and lookup tag where recorded.
+| `license`
+| License or license array for the upstream material; Rouge-derived languages use `["MIT", "BSD-2-Clause"]`, direct Pygments ports use `["BSD-2-Clause"]`.
+| `attribution`
+| Factual human-readable attribution naming the upstream project, pinned version, and license treatment.
+| `pygments_notice`
+| Whether the Pygments BSD-2-Clause notice obligations apply.
+| `ported_by`, `ported_at`
+| Accountable porter and ISO date of the port.
+| `deviations`
+| Array of documented semantic deviations, each with a reason; empty when there are none.
+|===
+
+Theme provenance additionally records `rouge_name`, `rouge_class`, `source_file`, `extraction`, and `extracted_at` for extracted themes. Validators reject missing required provenance fields and warn when a Rouge-derived language does not carry the MIT notice.
+
+== Licensing and notice obligations
+
+* Rouge is distributed under the MIT License and includes adapted Pygments material under BSD-2-Clause. A Rouge-derived language or theme preserves both notices where they apply.
+* A language ported directly from Pygments (reference case: ASN.1, `upstream: "pygments"`) records the Pygments version, class, and file with `license: ["BSD-2-Clause"]` and attribution such as `Port based on Pygments 2.20.0 Asn1Lexer (BSD-2-Clause).`
+* Repositories that redistribute derived material carry the full license texts and notices; release artifacts and data directories must not strip provenance, attribution, or notices.
+* Attribution strings are factual and stable and must not claim endorsement or authorship by the upstream project.
+* Unresolved licensing means the port is not published: the ledger status is `blocked-license`, the row stays visible, and the question is escalated to the owner. The upstream tree is read-only: never fork or file against third-party repositories.
+
+== The immutable source-to-artifact chain
+
+Every compiled package is the deterministic output of recorded sources (SML 14):
+
+. DSL source file (`.parg`, `.smls`, `.slt`, `.smlf`, `.smll`) with a source file hash (`sha256:` of the file bytes).
+. Manifest `artifacts` source references recording the DSL path and `source_hash`.
+. Compiled package pair: the PARG envelope (with its `checksum`, `byte_checksum`, and embedded `source_hash`) and the `semalume.semantics` package whose `source.hash` is the `.smls` digest and whose `grammar` object records the paired grammar checksum and source hash.
+. Language package index `<id>.package.json` recording each artifact path, checksum, and source hashes.
+. Corpus pins `artifacts.grammar_checksum` and `artifacts.semantics_checksum`.
+. Build indexes (`languages/index.json`, theme build index) and consumer-recorded pins.
+
+Verification is independent at each link: embedded PARG source hashes are recomputed; artifact checksums are recomputed over canonical JSON excluding checksum fields; semantics pairing checks kind, schema, vocabulary version, roles and modifiers, grammar checksum and source hash, entry, selectors, and source file; manifest source hashes are compared with the DSL files; corpus pins must match the compiled packages; and a rebuild from the same sources, vocabulary, and compiler version must reproduce byte-identical packages and checksums.
+
+Canonical JSON sorts object keys recursively, preserves array order, uses UTF-8 strings and integers, and contains no insignificant whitespace. A checksum is `sha256:` plus the lowercase hexadecimal digest of the canonical serialization after removing excluded top-level fields (default `checksum`; PARG artifacts also exclude `byte_checksum`). Never edit a compiled package, checksum, or golden by hand to make a check pass: change the source or tooling and rebuild.
+
+Verify a compiled package pair or language directory locally:
+
+[source,console]
+----
+semalume validate languages/json \
+  --vocabulary vocabulary/semalume-vocabulary.json \
+  --build-dir ../build/artifacts/languages
+semalume-rs validate --classification build/artifacts/languages/json/json.smls.json \
+  --grammar build/artifacts/languages/json/json.parg.json \
+  --vocabulary build/artifacts/vocabulary.json
+----
+
+Verify installed data in the shared cache:
+
+[source,console]
+----
+semalume data list
+semalume data verify
+----
+
+`semalume data verify` recomputes every blob's byte digest and every artifact's canonical checksum and reports inconsistencies. The Ruby, Python, and TypeScript/wasm loaders verify exact-byte digests, canonical checksums, vocabulary version and digest, schema major, `runtime_compat`, and the embedded closure on load (SML 9).
+
+== Verify a published release
+
+Every GitHub release publishes the built artifacts with `SHA256SUMS`, an `*.spdx.json` SBOM when the repository dependency graph provides one, and GitHub artifact attestations (Sigstore) over the uploaded release files. Verify what you downloaded before installing. Replace `<version>` with the authoritative version reported by the runtime itself, not a value hard-coded in documentation:
+
+[source,console]
+----
+# Verify every downloaded artifact against the published checksums
+sha256sum -c SHA256SUMS
+
+# Verify the build-provenance attestation for an artifact
+gh attestation verify semalume-<version>-<target>.tar.gz --repo semalume/semalume-rs
+gh attestation verify semalume-<version>-x86_64-linux.gem --repo semalume/semalume-ruby
+gh attestation verify semalume-<version>-cp312-cp312-manylinux_x86_64.whl --repo semalume/semalume-py
+gh attestation verify semalume-<version>.tgz --repo semalume/semalume-ts
+
+# Inspect the published SBOM (SPDX JSON)
+jq '.packages[].name' semalume-rs.spdx.json
+----
+
+Per-ecosystem provenance and content checks:
+
+* **npm** — `npm publish --provenance` attaches SLSA provenance. Inspect integrity and attestations with `npm view semalume@<version> dist.integrity` and `npm view semalume@<version> dist.attestations`.
+* **PyPI** — wheels are uploaded with PEP 740 attestations from the trusted publishing workflow; the verifiable details are linked from `https://pypi.org/project/semalume/<version>/#files`.
+* **RubyGems** — gems are pushed with Trusted Publishing (OIDC). Verify the platform gem carries the expected native extensions and data bundle: `gem specification <gem> files | grep semalume_native`.
+* **crates.io** — the crate is published with Trusted Publishing (OIDC). Install a pinned version with `cargo install semalume --version <version> --locked` and confirm `semalume-rs version` reports `<version>`.
+* **Runtime version checks** — compare the reported version across runtimes:
+  `semalume-rs version`,
+  `ruby -e 'require "semalume"; puts Semalume::VERSION'`,
+  `python -c 'import semalume; print(semalume.__version__)'`, and
+  `node -e 'console.log(require("semalume/version.js").RUNTIME_VERSION)'`.
+
+Version strings in examples, registry descriptions, and receipts are illustrative unless taken from the artifact or package being described. The authoritative runtime version is reported by the runtime itself; documentation must not assert a runtime or source version that is not derivable from published artifact metadata or the runtime's own version API (SML 14).
+
+== Release gates and immutability
+
+Releases are produced through each repository's release workflow from an explicit owner-supplied version; version files, manifests, checksums, and tags are never hand-edited to publish. A release passes these gates before publishing (SML 14):
+
+. all language and theme validation passes;
+. every language corpus replays byte-identically on the four runtimes;
+. end-to-end parity passes with only documented intentional differences and recorded recovery differences;
+. a fresh build reproduces the committed artifact checksums byte-for-byte;
+. provenance and license records are complete and required notices are present;
+. the downstream consumer's integration suite passes against the published dependency set, not a local checkout;
+. positive content assertions show the rendered artifact contains its expected elements, tokens, or roles, so silent empty output fails;
+. release artifacts and checksums are recorded and immutable.
+
+Published artifacts are immutable: the same checksum identifies the same bytes forever, and a changed artifact is a new version with a new checksum. A failed gate is fixed at the source and rebuilt, never waived in release notes.
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/14/document.html[SML 14 — Provenance, licensing, and release policy], https://semalume.github.io/docs/documents/9/document.html[SML 9 — Packages and data distribution], and https://semalume.github.io/docs/documents/13/document.html[SML 13 — Conformance].
+* Language authoring: https://semalume.github.io/docs/documents/guides/getting-started/language-and-tooling-platforms.html[Language authoring and conformance].
+* Migration provenance: https://semalume.github.io/docs/documents/guides/migration/index.html[Migration guides].
+* Standards context: https://semalume.github.io/docs/documents/guides/reference/standards-alignment.html[Standards alignment].
+* Live data: https://www.semalume.org/data/[Data registry].

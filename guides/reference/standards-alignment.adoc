@@ -1,0 +1,115 @@
+= Reference: standards alignment
+:docnumber: GS-15
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Reference: standards alignment
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This reference records which external standards and specifications Semalume conforms to, cites, or aligns with, and where each is verified. The normative contracts are the SML 1–14 series; this page is a navigation and traceability aid. Terminology follows SML 1.
+
+== Protocol standards
+
+[cols="2,3,3",options="header"]
+|===
+| Standard or specification | Semalume alignment | Normative reference
+
+| Language Server Protocol 3.18
+| Baseline language server: JSON-RPC 2.0 over stdio, `Content-Length` framing, position encodings, semantic tokens, push and pull diagnostics, navigation, formatting, cancellation, and errors.
+| https://semalume.github.io/docs/documents/10/document.html[SML 10]; compatibility in https://semalume.github.io/docs/documents/guides/reference/lsp-compatibility.html[LSP compatibility]
+
+| LSP 3.19 extensions
+| Capability-gated only: experimental capabilities and methods are advertised and served only when the client requests the gate; a 3.18 client sees the 3.18 surface.
+| SML 10; LSP compatibility reference
+
+| JSON-RPC 2.0
+| Transport data model for the LSP adapter, SMP (newline-delimited JSON-RPC on stdio), and the MCP server; specified error codes including `-32700`, `-32600`, `-32601`, `-32602`, `-32000` to `-32002`, `-32800`.
+| SML 10
+
+| Model Context Protocol
+| `semalume-rs mcp` implements `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call` with the tools `tokenize`, `semantic_tokens`, `diagnostics`, `format`, `cst`, and `hover`.
+| SML 10
+
+| Semalume Model Protocol (SMP) 1.0.0
+| Native model protocol over newline-delimited JSON-RPC 2.0 with model graph, documents, CST queries, semantic tokens, diagnostics, hover, symbols, workspace index queries, formatting, diff, subscriptions, transactional batches, cancellation, and invalidation.
+| SML 10
+
+| UTF-8, UTF-16, UTF-32 position encodings
+| Negotiated per connection; astral characters measure 4, 2, and 1; positions clamp per line-index rules.
+| SML 6, SML 7, SML 10
+
+| SCIP and LSIF 0.4
+| Workspace semantic index export: `semalume-rs index --format scip` (default) emits SCIP-style JSON; `--format lsif` emits an LSIF 0.4 producer graph.
+| https://github.com/semalume/semalume-rs[semalume-rs README]
+|===
+
+== Authoring and modeling standards
+
+[cols="2,3,3",options="header"]
+|===
+| Standard or specification | Semalume alignment | Normative reference
+
+| BCP 14 (RFC 2119, RFC 8174)
+| Normative key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, MAY, and OPTIONAL carry their BCP 14 meaning in the SML series.
+| SML 1–14 (for example SML 10, SML 13, SML 14)
+
+| Parsanol specifications PN 1, PN 2, PN 5, PN 6, PN 7
+| PARG grammar language, PARG artifact format, testing and rule documentation, capture schema format, and conformance protocol are cited, not restated.
+| SML 1–14 normative references
+
+| LutaML specifications RS 3001, RS 3005, RS 3006, RS 3010
+| Model declarations and JSON and XML serialization follow LutaML; Semalume defines only its own semantics, invariants, and constraints.
+| SML 1, SML 2, SML 3, SML 6, SML 7, SML 9, SML 13, SML 14
+
+| JSON Schema 2020-12
+| Validation schemas for language manifests, packages, corpora, formatting models, data distribution documents, and the capability matrix.
+| SML 9, SML 13; `grammars/schema/`
+
+| Semantic versioning
+| Runtime packages and language versions use MAJOR.MINOR.PATCH; artifact document schemas accept a supported major; vocabulary versions match exactly (`vocabulary_version`); bundles gate runtimes with an inclusive `min`, exclusive `max` `runtime_compat` range.
+| SML 9, SML 14
+
+| Metanorma and AsciiDoc
+| The Metanorma integration profile keeps code content plain in `sourcecode` blocks and resolves appearance only at final presentation; this documentation site is itself built with Metanorma.
+| https://semalume.github.io/docs/documents/12/document.html[SML 12]
+|===
+
+== Accessibility and supply-chain standards
+
+[cols="2,3,3",options="header"]
+|===
+| Standard or specification | Semalume alignment | Verification
+
+| WCAG 2.1 AA contrast
+| Theme validation resolves every vocabulary role against the effective page background in HTML and print media and gates contrast at 4.5:1; first-party themes (`metanorma`, `ogc`) meet AA with no exceptions; imported themes carry explicit, documented exceptions.
+| `themes/dist/validation/summary.json` (kind `semalume.theme-validation`); see https://semalume.github.io/docs/documents/guides/getting-started/themes-and-accessibility.html[Themes and accessibility]
+
+| SPDX
+| Releases publish an `*.spdx.json` SBOM when the repository dependency graph provides one.
+| Release artifacts; https://semalume.github.io/docs/documents/guides/reference/provenance.html[Provenance and verification]
+
+| SLSA provenance and Sigstore attestations
+| `npm publish --provenance` attaches SLSA provenance; GitHub releases publish artifact attestations over uploaded files; PyPI publishes PEP 740 attestations; RubyGems and crates.io publish through Trusted Publishing (OIDC).
+| `gh attestation verify`, `npm view`, PyPI file attestations; Provenance and verification reference
+
+| Immutable artifacts and checksum chains
+| Source hashes, paired compiled checksums, package indexes, corpus pins, and reproducible rebuilds form a verifiable chain; published artifacts and checksums are immutable.
+| SML 14; local `semalume data verify` and `semalume validate`
+
+| Upstream references
+| Rouge 5.1.0 (MIT) and Pygments 2.20.0 (BSD-2-Clause) are pinned upstream references; derived work preserves notices and records provenance.
+| SML 13, SML 14; language and theme provenance records
+|===
+
+== Where to go next
+
+* Protocol compatibility: https://semalume.github.io/docs/documents/guides/reference/lsp-compatibility.html[LSP 3.18/3.19 compatibility and language capability tiers].
+* Release verification: https://semalume.github.io/docs/documents/guides/reference/provenance.html[Provenance, licensing, and release verification].
+* Theme accessibility: https://semalume.github.io/docs/documents/guides/getting-started/themes-and-accessibility.html[Themes and accessibility].
+* Normative series: https://semalume.github.io/docs/documents/1/document.html[SML 1] through https://semalume.github.io/docs/documents/14/document.html[SML 14].

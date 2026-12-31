@@ -33,6 +33,9 @@ jobs:
           sparse-checkout: |
             /themes/
             /tools/
+            /mapping/
+            /validation/
+            /dist/validation/
 
       - name: Checkout grammar registry for documentation drift checks
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -44,12 +47,21 @@ jobs:
             /vocabulary/
             /schema/
             /tools/
+            /receipts/
+            /conformance/
+            /mapping/
             /languages/*/manifest.json
             /languages/*/*.smls
 
       - name: Check documentation drift
         run: >
           ruby scripts/check_docs_drift.rb --verbose
+          --themes-dir .deps/themes
+          --grammars-dir .deps/grammars
+
+      - name: Check documentation guides
+        run: >
+          ruby scripts/check_docs_guides.rb --verbose
           --themes-dir .deps/themes
           --grammars-dir .deps/grammars
 
@@ -77,13 +89,54 @@ jobs:
           agree-to-terms: true
           destination: gh-pages
 
+  guides:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Checkout theme registry for guide evidence
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: semalume/themes
+          path: .deps/themes
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /themes/
+            /tools/
+            /mapping/
+            /validation/
+            /dist/validation/
+
+      - name: Checkout grammar registry for guide evidence
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: semalume/grammars
+          path: .deps/grammars
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /vocabulary/
+            /schema/
+            /tools/
+            /receipts/
+            /conformance/
+            /mapping/
+            /languages/*/manifest.json
+            /languages/*/*.smls
+
+      - name: Check guide snippets, links, and evidence
+        run: >
+          ruby scripts/check_docs_guides.rb --verbose --require-compilers
+          --themes-dir .deps/themes
+          --grammars-dir .deps/grammars
+
   deploy:
     if: ${{ github.ref == 'refs/heads/main' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, guides]
     steps:
       - name: Deploy to GitHub Pages
         id: deployment

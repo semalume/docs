@@ -1,0 +1,120 @@
+= Getting started: documentation sites and developer portals (build-time, Ruby, wasm)
+:docnumber: GS-3
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Getting started: documentation sites and developer portals (build-time, Ruby, wasm)
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide is the getting-started path for static-site generators, developer portals, documentation platforms, and support tools. It covers build-time HTML and CSS generation, server-side use from Ruby and Python, and browser and worker use of the TypeScript/wasm runtime. The normative contracts are SML 1 (architecture), SML 6 (semantic stream), SML 8 (presentation model and media projections), and SML 9 (packages and data distribution). Terminology follows SML 1.
+
+== Choose a deployment shape
+
+* Build-time: generate HTML fragments and scoped CSS with `semalume-rs` (or the Ruby runtime) and ship static assets. No runtime is needed in the browser.
+* Browser runtime: ship the TypeScript/wasm package and load sealed artifacts from a bundle, a register, or explicit files. Highlighting runs in wasm, optionally in a Web Worker.
+* Server runtime: use the Ruby, Python, or Rust runtime on the server and return HTML fragments, semantic tokens, CSS, or diagnostics.
+
+All shapes consume the same compiled packages and produce the same semantic token stream; appearance is applied last from the selected theme (SML 1, SML 8).
+
+== Build-time HTML and CSS
+
+Produce the theme CSS once and the HTML fragment per code block:
+
+[source,console]
+----
+semalume-rs css \
+  --theme build/artifacts/themes/github.smlt.json \
+  --vocabulary build/artifacts/vocabulary.json > semalume.css
+
+semalume-rs render-html \
+  --grammar build/artifacts/languages/json/json.parg.json \
+  --classification build/artifacts/languages/json/json.smls.json \
+  --theme build/artifacts/themes/github.smlt.json \
+  --input snippet.json > snippet.html
+----
+
+The HTML backend emits a `<span>` per token whose class list is the theme's `media.html.class_prefix` followed by the role with dots replaced by hyphens, plus one modifier class per modifier (`sl-mod-<modifier>`). CSS is derived mechanically from the resolved style expression, is deterministic with a stable selector order, and must be scoped to the code container (SML 8, SML 12). The Ruby `Catalog#css(theme:, scope:)` helper prefixes every selector with the given scope.
+
+If you consume the published data instead of a local build, install a language, a theme, and the vocabulary into the shared cache first:
+
+[source,console]
+----
+semalume data install json
+semalume data install theme:github
+semalume data list
+----
+
+== Ruby: server-side rendering with Catalog
+
+`Semalume::Catalog` resolves languages by id, alias, filename glob, or MIME type, loads embedded-language closures, applies optional compiled plans, and renders themed CSS:
+
+[source,ruby]
+----
+include::../../examples/docs-sites/tokenize.rb[]
+----
+
+The catalog can also be constructed from a collection and lockfile over the shared cache, and `catalog.format(id, input, model: ...)` applies a compiled formatting package. `catalog.shareable` publishes an immutable, Ractor-shareable snapshot for worker Ractors.
+
+== Python: server-side rendering
+
+The Python runtime loads compiled packages as JSON strings and validates checksums and pairing on load:
+
+[source,python]
+----
+include::../../examples/docs-sites/tokenize.py[]
+----
+
+`semalume_py` also exposes `semantic_tokens`, `editor_tokens`, `cst`, `format`, `render_ansi`, `render_latex`, `render_pdf`, `render_docx`, `render_docx_xml`, and `semalume_py.validate_language`.
+
+== Browser and worker: TypeScript/wasm runtime
+
+Install the package and copy the `pkg-web/` assets beside your site bundle:
+
+[source,console]
+----
+npm install semalume
+----
+
+Initialize the wasm runtime once and tokenize or render from the same facade:
+
+[source,javascript]
+----
+include::../../examples/docs-sites/tokenize.mjs[]
+----
+
+`createRuntime` awaits wasm initialization itself; `Runtime` exposes `tokenize`, `tokenizeBatch`, `renderHtml`, `renderAnsi`, `presentJson`, `renderLatex`, `renderPdf`, `renderDocx`, `renderDocxXml`, `semanticTokensJson`, `editorTokensJson`, and `formatJson`, with static `Runtime.renderCss(themeJson, vocabularyJson)`. `pkg-web/semalume_ts_bg.wasm` is fetched relative to the wrapper, so no bundler-specific loader is required.
+
+For bundles and online editors, `BundleLoader` loads a `semalume.bundle` manifest, resolves a language by id or alias with its embedded closure, verifies exact-byte digests, canonical checksums, vocabulary version, `runtime_compat`, and schema major, and constructs a verified runtime:
+
+[source,javascript]
+----
+include::../../examples/docs-sites/bundle-loader.mjs[]
+----
+
+The browser loader uses Web Crypto and `fetch`; Node accepts a file URL, a manifest path, or a directory (`BundleLoader.fromPath`, `BundleLoader.fromDirectory`) and a persistent `FileStorage`. Cached bytes are verified on every load and cache keys include `bundle_version` and the manifest `checksum`, so a new bundle version or checksum discards stale entries. The core runtime performs no implicit network access.
+
+== Registers and workers
+
+A `semalume.register` document maps your own grammar, theme, and formatting keys to artifact ids and sources (`registry` or `bundle`). `RegisterLoader.fromUrl` fetches only the register; artifacts download on first use and are verified by the same rules as bundles. The same document works in browsers, Workers, and Node.
+
+`worker.js` is a Web Worker entry and an importable handler module. `WorkerClient` drives it with operations for init (bundle-backed or register-backed), tokenize, diagnostics, format, setLanguage, info, and ping, and `createLiveTokenizer` debounces edits while dropping stale responses.
+
+== Caching, verification, and failure modes
+
+* Every artifact load verifies `kind`, `schema_version`, the canonical checksum, the paired grammar and semantics hashes, the vocabulary version, the embedded closure, and the bundle `runtime_compat` range (SML 9).
+* Missing artifacts raise an actionable error naming the id and version and suggesting `semalume data install <id>`.
+* Compatibility failures name both the runtime version and the accepted range; checksum mismatches and missing embedded languages are typed errors.
+* Never write generated data into an installed package directory; place artifacts and caches under explicit consumer-controlled paths.
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/8/document.html[SML 8 — Presentation model and media projections] and https://semalume.github.io/docs/documents/9/document.html[SML 9 — Packages, manifests, and data distribution].
+* API references: https://github.com/semalume/semalume-ts[semalume-ts README], https://github.com/semalume/semalume-ruby[semalume-ruby README], https://github.com/semalume/semalume-py[semalume-py README], and https://github.com/semalume/semalume-rs[semalume-rs README].
+* Use-case context: https://www.semalume.org/use-cases/#docs-and-developer-portals[Documentation and developer portals].
+* Live assets: https://www.semalume.org/data/[Data registry], https://www.semalume.org/themes/[Theme registry], and https://www.semalume.org/playground/[Playground].

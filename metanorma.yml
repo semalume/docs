@@ -16,6 +16,22 @@ metanorma:
       - sources/12/document.adoc
       - sources/13/document.adoc
       - sources/14/document.adoc
+      - guides/index.adoc
+      - guides/getting-started/ai-and-code-intelligence.adoc
+      - guides/getting-started/editors-and-ides.adoc
+      - guides/getting-started/docs-and-developer-portals.adoc
+      - guides/getting-started/technical-publishing.adoc
+      - guides/getting-started/language-and-tooling-platforms.adoc
+      - guides/getting-started/themes-and-accessibility.adoc
+      - guides/migration/index.adoc
+      - guides/migration/pygments.adoc
+      - guides/migration/rouge.adoc
+      - guides/migration/textmate.adoc
+      - guides/migration/tree-sitter.adoc
+      - guides/migration/shiki.adoc
+      - guides/reference/lsp-compatibility.adoc
+      - guides/reference/provenance.adoc
+      - guides/reference/standards-alignment.adoc
 
   collection:
     organization: "Semalume"

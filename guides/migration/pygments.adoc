@@ -1,0 +1,113 @@
+= Migrating from Pygments
+:docnumber: GS-8
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Migrating from Pygments
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide maps Pygments lexers, token types, styles, and formatters to Semalume concepts and states the tools, parity evidence, and limits. The normative contracts are SML 2 (semantics language), SML 3 (themes), SML 5 (vocabulary), SML 13 (conformance and parity), and SML 14 (provenance and licensing). Terminology follows SML 1.
+
+== Concept mapping
+
+[cols="2,3,3",options="header"]
+|===
+| Pygments concept | Semalume concept | Notes
+
+| Lexer class and its states
+| PARG grammar (`.parg`) plus `.smls` semantics source
+| There is no lexer transpiler. Model recognized regions as grammar structure and bind captures or paths to roles.
+
+| Token type (`Token.Name.Function`, ...)
+| Vocabulary role with optional modifiers
+| Mapped through `themes/mapping/pygments-tokens.tsv`; the root `Token` maps to `text`.
+
+| Style (`Pygments` style class)
+| `.slt` theme source compiled to `semalume.theme`
+| 49 base themes are extracted from Pygments 2.20.0; extracted colours are preserved verbatim.
+
+| Formatter (`HtmlFormatter`, `LatexFormatter`, ...)
+| Media projection of `semalume.presentation`
+| HTML plus CSS, ANSI, LaTeX, PDF, DOCX, and editor tokens come from one presentation model (SML 8).
+
+| Token stream
+| Presentation-neutral semantic token stream and lossless CST
+| Semalume streams are byte-covering and carry roles, modifiers, and language (SML 6, SML 7).
+
+| `stripnl` / `ensurenl` and newline handling
+| Exact source text
+| Semalume preserves source bytes, including carriage returns; corpus cases tag CRLF separately.
+|===
+
+== What exists today
+
+* Token mapping: https://github.com/semalume/themes/blob/main/mapping/pygments-tokens.tsv[`themes/mapping/pygments-tokens.tsv`] records every Pygments token type and its canonical Semalume role.
+* Lexer inventory and pinning: https://github.com/semalume/grammars/blob/main/tools/pygments_inventory.rb[`grammars/tools/pygments_inventory.rb`] enumerates the installed Pygments lexer registry and emits a pinned provenance record.
+* Theme extraction: https://github.com/semalume/themes/blob/main/tools/extract_pygments_themes.rb[`themes/tools/extract_pygments_themes.rb`] extracts the 49 base themes from Pygments 2.20.0.
+* Role parity: https://github.com/semalume/grammars/blob/main/tools/pygments_parity.rb[`grammars/tools/pygments_parity.rb`] compares per input byte the canonical roles produced from the Pygments token stream and from Semalume.
+* Direct Pygments ports: `asn1` is the reference direct Pygments port (Pygments 2.20.0 `Asn1Lexer`), with `upstream: "pygments"`, license `["BSD-2-Clause"]`, and three recorded deviations.
+
+== Inventory and provenance
+
+Record the pinned Pygments release and generate the lexer ledger from the installed package rather than copying a list by hand:
+
+[source,console]
+----
+cd grammars
+ruby tools/pygments_inventory.rb pin -o ../build/receipts/pygments-pin.json
+ruby tools/pygments_inventory.rb lexers -o ../build/receipts/pygments-ledger.tsv
+----
+
+A language ported directly from Pygments records the upstream identity, version, checksum, class, file, license, attribution, `pygments_notice: true`, and `deviations` in its manifest `provenance` object (SML 14). Pygments material is BSD-2-Clause licensed: preserve the notice and attribution.
+
+== Port a lexer
+
+.Port the lexer by modelling the language, not by copying regexes.
+. Decide which constructs are structural grammar rules and which are semantic bindings. A lexer state that changes what can be recognized next belongs in grammar structure; a state used only to choose a colour belongs in `.smls` classification.
+. Replace Ruby callbacks and dynamic state with explicit grammar rules, declarative tables, or a documented gap. If a construct cannot be expressed in the current grammar language, record an honest ledger status and escalate rather than silently approximating it.
+. Write `.smls` bindings to canonical roles from the vocabulary (90 roles and 11 modifiers in version 1.0.0). Do not invent raw token names.
+. Add corpus cases and build the byte-covering golden with the compiler and reference engine; use the procedures in https://semalume.github.io/docs/documents/guides/getting-started/language-and-tooling-platforms.html[Language authoring and conformance].
+
+== Check role parity
+
+Compare the ported language with the pinned Pygments lexer on the same corpus cases:
+
+[source,console]
+----
+ruby tools/pygments_parity.rb --language asn1 --alias asn1 \
+  --semalume-bin ../semalume-rs/target/release/semalume-rs
+----
+
+The comparator expands each Pygments token to the nearest mapped role along the token parent chain, expands the Semalume token stream to one role per byte, and reports the first mismatching bytes. It normalizes CRLF and CR to LF on both sides so offsets align with Pygments preprocessing. Token boundaries may differ between the two engines; parity is compared per input byte, not per token.
+
+== Migrate themes
+
+Extract or import themes:
+
+[source,console]
+----
+ruby themes/tools/extract_pygments_themes.rb \
+  --vocabulary grammars/vocabulary/semalume-vocabulary.json
+----
+
+The extractor pins Pygments 2.20.0, maps token types through the shared mapping table, records provenance (license, attribution, source class and file, extraction tool and date), and writes `.slt` base theme sources. Validate the result with the theme contrast and snapshot workflow in https://semalume.github.io/docs/documents/guides/getting-started/themes-and-accessibility.html[Themes and accessibility].
+
+== Limits
+
+* Semalume has no Pygments lexer-to-PARG transpiler. State machines, `bygroups`, `using()`, `include()`, callbacks, and regex lookarounds are modelled in PARG and `.smls`; regex spelling is not preserved.
+* Semalume roles are semantic, not syntactic. Pygments token types that do not have an exact role map to the closest canonical role in the mapping table; the parity tool treats an unmapped token as a mismatch so gaps cannot be hidden.
+* Token boundaries may differ. The semantic stream covers every byte with role assignments; the parity comparison is per byte.
+* Theme extraction covers colours and boolean style properties. Pygments formatter-specific options (line numbers, CSS class names, wrap code, and other formatter settings) do not carry over; line numbering and layout are derived at the projection backend (SML 8, SML 12).
+* Recovery differs by design: Semalume marks uncovered spans as recovered or invalid explicitly, while Pygments lexers return best-effort tokens.
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/2/document.html[SML 2], https://semalume.github.io/docs/documents/3/document.html[SML 3], https://semalume.github.io/docs/documents/13/document.html[SML 13], and https://semalume.github.io/docs/documents/14/document.html[SML 14].
+* Related migration guides: https://semalume.github.io/docs/documents/guides/migration/rouge.html[Rouge], https://semalume.github.io/docs/documents/guides/migration/textmate.html[TextMate and VS Code], and https://semalume.github.io/docs/documents/guides/migration/index.html[all migration guides].
+* Use-case context: https://www.semalume.org/use-cases/#language-and-tooling-platforms[Language and tooling platforms].

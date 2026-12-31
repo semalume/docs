@@ -1,0 +1,152 @@
+= Getting started: technical publishing and Metanorma (HTML, PDF, DOCX, LaTeX)
+:docnumber: GS-4
+:edition: 1
+:revdate: 2026-12-31
+:copyright-year: 2026
+:language: en
+:title: Getting started: technical publishing and Metanorma (HTML, PDF, DOCX, LaTeX)
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,rxl
+:local-cache-only:
+
+.Foreword
+This guide is the getting-started path for standards bodies, publishers, documentation teams, and Metanorma users. It shows how one semantic token stream projects to HTML plus CSS, ANSI terminals, LaTeX, PDF, DOCX, and editor tokens, and how the Metanorma integration profile (SML 12) keeps document content free of highlighting markup. The normative contracts are SML 12 (Metanorma integration), SML 8 (presentation model and media projections), SML 3 (theme language), and SML 14 (provenance and release policy). Terminology follows SML 1.
+
+== One stream, one presentation model, many media
+
+Recognition, classification, vocabulary, theme resolution, and formatting are separate layers (SML 1). A theme resolves roles and modifiers into one medium-neutral presentation expression (`semalume.presentation`); every backend projects that expression without re-tokenizing, re-classifying, or reimplementing theme resolution. A theme change therefore changes rendered output only, never the document model, token streams, or overlays.
+
+[cols="2,3",options="header"]
+|===
+| Media | Projection and requirement
+
+| HTML and CSS
+| Spans whose classes come from `media.html.class_prefix`, plus scoped CSS emitted once at the end of the document.
+
+| Word (DOCX)
+| OOXML WordprocessingML run properties and paragraphs emitted directly from the resolved style; no HTML or CSS round trip.
+
+| PDF
+| Deterministic PDF 1.4 (Courier family, decorations, pagination) from the resolved style; in Metanorma the PDF-specific intermediate carries resolved FO-ready attributes, never CSS class lookups.
+
+| LaTeX
+| Macros from the resolved style expression (`\textcolor`, `\colorbox`, `\textbf`, `\textit`, `\underline`, `\overline`, `\sout`, `\texttt`/`\textsf`/`\textrm`, `\textsuperscript`, `\textsubscript`).
+
+| ANSI
+| SGR codes in 16, 256, and truecolor modes over the documented property subset.
+
+| Editor tokens
+| LSP legend and relative-encoded data; semantic tokens only, no appearance.
+|===
+
+== Render from the command line
+
+Build the compiled language, theme, and vocabulary packages first (`semalume build`), then render each medium from the same inputs:
+
+[source,console]
+----
+GRAMMAR=build/artifacts/languages/ruby/ruby.parg.json
+SEMANTICS=build/artifacts/languages/ruby/ruby.smls.json
+THEME=build/artifacts/themes/metanorma.smlt.json
+VOCABULARY=build/artifacts/vocabulary.json
+
+semalume-rs render-html --grammar "$GRAMMAR" --classification "$SEMANTICS" \
+  --theme "$THEME" --input snippet.rb > snippet.html
+semalume-rs css --theme "$THEME" --vocabulary "$VOCABULARY" > metanorma.css
+semalume-rs present --grammar "$GRAMMAR" --classification "$SEMANTICS" \
+  --theme "$THEME" --vocabulary "$VOCABULARY" --input snippet.rb > presentation.json
+semalume-rs ansi --grammar "$GRAMMAR" --classification "$SEMANTICS" \
+  --theme "$THEME" --vocabulary "$VOCABULARY" --mode truecolor \
+  --input snippet.rb > snippet.ansi
+semalume-rs latex --grammar "$GRAMMAR" --classification "$SEMANTICS" \
+  --theme "$THEME" --vocabulary "$VOCABULARY" --input snippet.rb > snippet.tex
+semalume-rs pdf --grammar "$GRAMMAR" --classification "$SEMANTICS" \
+  --theme "$THEME" --vocabulary "$VOCABULARY" --input snippet.rb > snippet.pdf
+semalume-rs docx --grammar "$GRAMMAR" --classification "$SEMANTICS" \
+  --theme "$THEME" --vocabulary "$VOCABULARY" --input snippet.rb \
+  --output snippet.docx
+----
+
+The Ruby, Python, and TypeScript/wasm runtimes expose the same backends (`render_html`, `render_css`, `render_ansi`, `present`, `render_latex`, `render_pdf`, `render_docx`). Sanity-check the rendered output with a positive content assertion: the HTML must contain the expected token spans and scoped CSS, the DOCX must contain the expected run properties, and the PDF must contain the expected text (SML 12).
+
+== Metanorma integration profile (SML 12)
+
+=== Allowed document model
+
+In Metanorma document XML a `<sourcecode>` element carries plain code text plus structural attributes only: `lang` (the Semalume language id or alias), optional `id` (the stable anchor keying derived streams), and optional `linenums`. Callouts and annotations may appear as structure referencing code positions; rendering derives their placement from token offsets or line boundaries.
+
+[source,xml]
+----
+include::../../examples/publishing/sourcecode.xml[]
+----
+
+The document model carries no highlighting: no CSS, no classes, no HTML spans or tables, no inline style, no colour or font values, and no `<source-highlighter-css>`. These legacy patterns are forbidden in document XML, intermediate XML, and shared semantic streams:
+
+* `rouge-*` classes such as `rouge-line-table`, `rouge-gutter`, and `rouge-code`;
+* `sl-*` classes or any other highlighting CSS class;
+* HTML `<span>` and `<table>` elements inside `fmt-sourcecode` or equivalent output;
+* `<source-highlighter-css>` inside `<metanorma-extension>`, or any injected stylesheet;
+* `style` attributes or appearance values on sourcecode elements;
+* CSS parsing in the PDF XSL path (the legacy `Util.parseCSS` class lookup in `mn2pdf`);
+* pre-rendered gutters, line-number tables, or code-column markup.
+
+A conformance checker scans document XML, intermediate XML, and generated output for these patterns and fails the build on any match.
+
+=== Theme selection is pipeline configuration
+
+Theme selection belongs in pipeline or flavor configuration, not in document content. A flavor expresses appearance as a derived theme whose source starts with `extends "<base-theme>"` and overrides named styles, selectors, or media settings:
+
+[source]
+----
+include::../../examples/themes/derived-theme.slt[]
+----
+
+Compile themes from the workspace root:
+
+[source,console]
+----
+cd themes
+semalume build --roots .. --only themes
+cd ..
+----
+
+Record the selected theme id, version, and checksum in pipeline configuration or the build receipt. Backends apply the theme only at final presentation; a theme change must not change the document XML or semantic tokens.
+
+=== Derived token stream and optional overlay
+
+Semantic tokens for a sourcecode block are a derived query over the exact source text, language id, verified compiled semantics package with its paired grammar, canonical vocabulary, and entry. Cache entries are keyed by the tuple of source hash, language, grammar checksum, semantics checksum, vocabulary version, and engine major version; any change to the tuple invalidates the entry. Caches are never stored in the document model or a source tree.
+
+An integration may emit an optional presentation-neutral semantic stream overlay keyed by sourcecode `id` and source hash, or keep tokenization query-only and emit no overlay. Both conform. When an overlay is emitted it has no style, class, colour, font, CSS, or HTML:
+
+[source,xml]
+----
+include::../../examples/publishing/semantic-overlay.xml[]
+----
+
+The overlay is valid only while its recorded language, entry, grammar checksum, semantics checksum, and vocabulary version still match the document and packages; otherwise it is recomputed or ignored with a diagnostic.
+
+=== Preload the flavor collection
+
+A Metanorma flavor preloads its collection into the shared cache before building:
+
+[source,console]
+----
+semalume data fetch --collection metanorma-default.collection.json --lockfile semalume.lock.json
+----
+
+The runtime then resolves verified packages from the shared cache with no network access during document build (SML 9).
+
+== Accessibility and provenance in publishing
+
+Choose an accessible theme: first-party `metanorma` and `ogc` themes meet WCAG 2.1 AA contrast with no exceptions, and theme validation records contrast receipts and an explicit exception allowlist for imported upstream themes. See https://semalume.github.io/docs/documents/guides/getting-started/themes-and-accessibility.html[Themes and accessibility] for the validation workflow.
+
+Every published package carries source provenance and checksum pairing; a release carries `SHA256SUMS`, an SPDX SBOM when available, and provenance attestations. See https://semalume.github.io/docs/documents/guides/reference/provenance.html[Provenance and verification] for verification steps.
+
+== Where to go next
+
+* Normative contracts: https://semalume.github.io/docs/documents/12/document.html[SML 12 — Metanorma integration profile], https://semalume.github.io/docs/documents/8/document.html[SML 8 — Presentation model and media projections], and https://semalume.github.io/docs/documents/3/document.html[SML 3 — The Semalume theme language].
+* Themes: https://semalume.github.io/docs/documents/guides/getting-started/themes-and-accessibility.html[Themes and accessibility] and https://www.semalume.org/themes/[Theme registry].
+* Use-case context: https://www.semalume.org/use-cases/#technical-publishing[Technical publishing and standards].
+* Live data: https://www.semalume.org/data/[Data registry].
