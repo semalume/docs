@@ -16,7 +16,7 @@ This guide is the getting-started path for theme authors, accessibility reviewer
 
 == Theme registry at a glance
 
-A theme is a `.slt` source compiled into a checksummed `semalume.theme` package. The registry has 80 theme sources: 77 base themes — 25 extracted from Rouge 5.1.0 (13 theme classes and light/dark variants), 49 extracted from Pygments 2.20.0 styles, 2 extracted from the asciichem brand palette, and the `metanorma` document theme — and 3 derived themes: `example-flavor` and `bold-flavor` extending `github`, and `ogc` extending `metanorma`.
+A theme is a `.slt` source compiled into a checksummed `semalume.theme` package. The registry has 82 theme sources: 79 base themes — 25 extracted from Rouge 5.1.0 (13 theme classes and light/dark variants), 49 extracted from Pygments 2.20.0 styles, 2 extracted from the asciichem brand palette, 2 authored Semalume accessible themes, and the `metanorma` document theme — and 3 derived themes: `example-flavor` and `bold-flavor` extending `github`, and `ogc` extending `metanorma`.
 
 Themes are presentation data. They never change classification, token boundaries, or grammars; a theme change changes rendered output only (SML 1, SML 3).
 
@@ -65,12 +65,12 @@ ruby tools/validate_themes.rb \
   --contrast-gate 4.5 --assets-dir dist --out-dir dist/validation
 ----
 
-`validate_themes.rb` checks strict schema validity, canonical checksum verification, media and light/dark variant coverage, palette swatches, resolved WCAG 2.1 AA contrast in HTML and print media, and snapshot consistency. It writes per-theme receipts and `dist/validation/summary.json` (kind `semalume.theme-validation`) recording `contrast_standard: "WCAG 2.1 AA"`, `contrast_gate: 4.5`, the theme count, exceptions, and pass flags.
+`validate_themes.rb` checks strict schema validity, canonical checksum verification, media and light/dark variant coverage, palette swatches, resolved WCAG 2.1 AA contrast in HTML and print media, per-role accessibility receipts and AAA flags, and snapshot consistency. It writes per-theme receipts and `dist/validation/summary.json` (kind `semalume.theme-validation`) recording `contrast_standard: "WCAG 2.1 AA"`, `contrast_gate: 4.5`, the AAA target and AAA theme count, the theme count, exceptions, and pass flags.
 
 The validation gate treats contrast as follows:
 
 * Contrast is evaluated for every vocabulary role against the effective page background (a selector background, else the theme base or print page background, else white) in HTML and print media; the gate is 4.5:1 by default.
-* First-party themes (`metanorma`, `ogc`, and the authored `asciichem.light` and `asciichem.dark` themes) meet WCAG 2.1 AA with no contrast exceptions.
+* First-party themes (`metanorma`, `ogc`, the authored `asciichem.light` and `asciichem.dark` themes, and the `accessible.light` and `accessible.dark` themes) meet WCAG 2.1 AA with no contrast exceptions; the accessible themes target WCAG 2.1 AAA (7:1) with color-independent role differentiation.
 * Imported Rouge and Pygments themes preserve upstream colours verbatim for provenance fidelity; they are not WCAG-tuned and carry explicit per-theme exclusions in `validation/contrast-allowlist.json` with a documented policy and plan.
 * Derived flavors inherit their base theme's exceptions.
 * A new violation fails CI. A role that is later fixed leaves a stale allowlist entry that also fails CI, so the allowlist cannot drift.
