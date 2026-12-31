@@ -99,6 +99,18 @@ include::../../examples/docs-sites/bundle-loader.mjs[]
 
 The browser loader uses Web Crypto and `fetch`; Node accepts a file URL, a manifest path, or a directory (`BundleLoader.fromPath`, `BundleLoader.fromDirectory`) and a persistent `FileStorage`. Cached bytes are verified on every load and cache keys include `bundle_version` and the manifest `checksum`, so a new bundle version or checksum discards stale entries. The core runtime performs no implicit network access.
 
+== Browser and docs adapters
+
+The TypeScript/wasm package ships drop-in adapters over one shared highlighter core, so a URL, AST, or fence highlighted through any adapter produces the same tokens and HTML as `Runtime`:
+
+* a Shiki-shaped `createHighlighter` / `codeToHtml` / `codeToTokens` / `codeToTokensBase` surface (`semalume/shiki`, with synchronous variants for Markdown-it);
+* a Prism plugin (`semalume/prism`) with Prism-compatible token HTML;
+* Markdown-it (`semalume/markdown-it`), remark, rehype, and Astro integrations;
+* streaming fence tokenization with cancellation for incremental/LLM output;
+* a theme interop bridge hook for converting TextMate/VS Code themes.
+
+Streaming fence tokenization currently re-tokenizes committed fence prefixes over the snapshot wasm surface, with token-identity tests, until the core streaming API is exposed. The adapter signatures, Shiki and Prism migration recipes, theme bridge hook, limitations, and bundle-size and startup budgets are documented in https://github.com/semalume/semalume-ts/blob/main/docs/adapters.md[the semalume-ts browser and docs adapters documentation].
+
 == Registers and workers
 
 A `semalume.register` document maps your own grammar, theme, and formatting keys to artifact ids and sources (`registry` or `bundle`). `RegisterLoader.fromUrl` fetches only the register; artifacts download on first use and are verified by the same rules as bundles. The same document works in browsers, Workers, and Node.
