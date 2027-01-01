@@ -14,7 +14,7 @@ model-driven, model-centric language platform intended to support complete code
 highlighting, formatting, semantic analysis, and language-server behavior across
 many languages and runtimes. This specification defines the architectural
 requirements that keep language definitions, tools, and services composable and
-ready for SOTA 2027 capabilities without redesigning the core.
+ready for 2027 capabilities without redesigning the core.
 
 Every Semalume language is described by a typed, versioned, serializable model
 graph. Highlighting, token streams, themes, formatting edits, diagnostics,
@@ -165,7 +165,7 @@ and dependency declaration. A missing optional component must degrade
 predictably (for example, highlighting still works without type analysis;
 formatting reports unsupported rather than crashing).
 
-== Highlighting and semantic tokens at SOTA 2027
+== Highlighting and semantic tokens in 2027
 
 Highlighting is the projection of semantic tokens through roles/modifiers and a
 theme. The canonical token vocabulary remains language-agnostic, while each
@@ -190,7 +190,7 @@ uses stable node identities and dependency queries so edits invalidate only
 affected syntax/semantic/theme projections. Cache entries are content-addressable
 by artifact checksum and document version; stale responses are never returned.
 
-== Formatting at SOTA 2027
+== Formatting in 2027
 
 Formatting is a first-class projection, not string surgery. The formatter
 consumes a lossless CST and a formatting model and emits text edits. It must
