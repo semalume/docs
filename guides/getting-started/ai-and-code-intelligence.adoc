@@ -18,7 +18,7 @@ This guide is the getting-started path for AI coding agents, agent harnesses, an
 
 One Rust engine serves three agent-facing surfaces over the same model queries:
 
-* `semalume-rs mcp` — an MCP server over stdio with the tools `tokenize`, `semantic_tokens`, `diagnostics`, `format`, `cst`, and `hover` (SML 10).
+* `semalume-rs mcp` — an MCP server over stdio with the tools `tokenize`, `semantic_tokens`, `diagnostics`, `format`, `cst`, `stream`, `hover`, `symbols`, `context`, and `diff` (SML 10).
 * `semalume-rs smp` — the native Semalume Model Protocol over newline-delimited JSON-RPC 2.0 on stdio, adding model-graph queries, document lifecycle, incremental change and diff, subscriptions, transactional batches, and content-addressed invalidation (SML 10).
 * `semalume-rs index` — a scope-aware workspace semantic index exported as SCIP or LSIF JSON.
 
@@ -63,7 +63,7 @@ The server is newline-delimited JSON-RPC 2.0 on stdio. Send `initialize`, then `
 include::../../examples/agents/mcp-session.jsonl[]
 ----
 
-Each `tools/call` result carries a text content block plus `structuredContent`. The `tokenize` tool returns a byte-covering token stream; `semantic_tokens` returns the legend and relative-encoded data for the requested position encoding; `cst` answers `info`, `nodeAt`, `leaves`, and `nodes` queries; `diagnostics`, `format` (full, range, on-type), and `hover` use the same model engine as the CLI, LSP, and SMP adapters.
+Each `tools/call` result carries a text content block plus `structuredContent`. The `tokenize` tool returns a byte-covering token stream; `semantic_tokens` returns the legend and relative-encoded data for the requested position encoding; `cst` answers `info`, `nodeAt`, `leaves`, and `nodes` queries; `diagnostics`, `format` (full, range, on-type), and `hover` use the same model engine as the CLI, LSP, and SMP adapters. `symbols` returns named declarations/entities with exact spans and symbol kinds; `context` returns a bounded, byte-exact context window around an offset, position, or byte range with its CST node path and nearby diagnostics; `diff` compares two texts and returns the minimal changed span and semantic-token delta edits; `stream` replays chunks through the streaming semantic-token session.
 
 You can also resolve artifacts explicitly instead of from the cache:
 
