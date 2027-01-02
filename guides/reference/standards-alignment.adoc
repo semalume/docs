@@ -33,7 +33,7 @@ This reference records which external standards and specifications Semalume conf
 | SML 10
 
 | Model Context Protocol
-| `semalume-rs mcp` implements `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call` with the tools `tokenize`, `semantic_tokens`, `diagnostics`, `format`, `cst`, and `hover`.
+| `semalume-rs mcp` implements `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call` with the tools `tokenize`, `semantic_tokens`, `diagnostics`, `format`, `cst`, `stream`, `hover`, `symbols`, `context`, and `diff`.
 | SML 10
 
 | Semalume Model Protocol (SMP) 1.0.0
